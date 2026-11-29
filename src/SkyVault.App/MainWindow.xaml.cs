@@ -1,0 +1,225 @@
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using SkyVault.App.ViewModels;
+using SkyVault.App.Views;
+using SkyVault.Core.Models;
+using Windows.Graphics;
+
+namespace SkyVault.App;
+
+public sealed partial class MainWindow : Window
+{
+    public MainViewModel ViewModel { get; }
+    private DispatcherTimer? _toastTimer;
+    private bool _syncingNavSelection;
+    private bool _closeWarningDialogOpen;
+
+    public MainWindow(MainViewModel viewModel)
+    {
+        ViewModel = viewModel;
+        InitializeComponent();
+
+        TryApplyMicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBarDragRegion);
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var tb = AppWindow.TitleBar;
+            tb.ButtonBackgroundColor = Colors.Transparent;
+            tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+        }
+
+        AppWindow.Resize(new SizeInt32(1420, 880));
+        AppWindow.Closing += OnAppWindowClosing;
+
+        ViewModel.ToastMessageRaised += (_, msg) => ShowToast(msg);
+        MediaOverlay.CloseRequested += OnMediaOverlayCloseRequested;
+
+        ContentFrame.Navigate(typeof(TimelinePage), null, new SuppressNavigationTransitionInfo());
+    }
+
+    private void TryApplyMicaBackdrop()
+    {
+        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
+        {
+            SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
+        }
+        else if (Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
+        {
+            SystemBackdrop = new DesktopAcrylicBackdrop();
+        }
+    }
+
+    public void ApplyThemeSetting(string themeMode)
+    {
+        RootGrid.RequestedTheme = themeMode switch
+        {
+            "Light" => ElementTheme.Light,
+            "System" => ElementTheme.Default,
+            _ => ElementTheme.Dark
+        };
+    }
+
+    private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (_syncingNavSelection) return;
+        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag)
+        {
+            NavigateInternal(tag);
+        }
+    }
+
+    private void OnSpeedPillClicked(object sender, RoutedEventArgs e) => NavigateByTag("transfers");
+    private void OnAccountPillClicked(object sender, RoutedEventArgs e) => NavigateByTag("accounts");
+    private async void OnOpenDiagnosticsLogClicked(object sender, RoutedEventArgs e) => await ShowDiagnosticsLogDialogAsync();
+
+    public async Task ShowDiagnosticsLogDialogAsync(string? filterFileName = null)
+    {
+        if (RootGrid.XamlRoot is null) return;
+        var dlg = new Views.Dialogs.DiagnosticsLogDialog(filterFileName)
+        {
+            XamlRoot = RootGrid.XamlRoot
+        };
+        await dlg.ShowAsync();
+    }
+
+    public void NavigateByTag(string tag)
+    {
+        _syncingNavSelection = true;
+        try
+        {
+            RootNav.SelectedItem = tag switch
+            {
+                "timeline" => NavTimelineItem,
+                "sources" => NavSourcesItem,
+                "transfers" => NavTransfersItem,
+                "explorer" => NavDriveExplorerItem,
+                "accounts" => NavAccountsItem,
+                "settings" => NavSettingsItem,
+                _ => NavTimelineItem
+            };
+        }
+        finally
+        {
+            _syncingNavSelection = false;
+        }
+
+        NavigateInternal(tag);
+    }
+
+    private void NavigateInternal(string tag)
+    {
+        Type targetType = tag switch
+        {
+            "timeline" => typeof(TimelinePage),
+            "sources" => typeof(SourcesPage),
+            "transfers" => typeof(TransfersPage),
+            "explorer" => typeof(DriveExplorerPage),
+            "accounts" => typeof(AccountsPage),
+            "settings" => typeof(SettingsPage),
+            _ => typeof(TimelinePage)
+        };
+
+        if (ContentFrame.CurrentSourcePageType == targetType) return;
+
+        if (MediaOverlay.Visibility == Visibility.Visible)
+        {
+            MediaOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        ContentFrame.Navigate(targetType, null, new EntranceNavigationTransitionInfo());
+    }
+
+    public async void OpenMediaViewer(UnifiedFootageItem item, UIElement? sourceThumbnailElement)
+    {
+        await MediaOverlay.OpenItemAsync(item, ViewModel);
+    }
+
+    private void OnMediaOverlayCloseRequested(object? sender, UnifiedFootageItem closedItem)
+    {
+        MediaOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    public void ShowToast(string message)
+    {
+        AppToastBar.Title = "SkyVault";
+        AppToastBar.Message = message;
+        AppToastBar.IsOpen = true;
+
+        _toastTimer?.Stop();
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            AppToastBar.IsOpen = false;
+            _toastTimer.Stop();
+        };
+        _toastTimer.Start();
+    }
+
+    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (App.IsExplicitExitRequested)
+        {
+            (Application.Current as App)?.CleanupServices();
+            return;
+        }
+
+        // Prevent accidental close while uploads are actively running!
+        if (ViewModel.HasActiveTransfers)
+        {
+            args.Cancel = true;
+            if (_closeWarningDialogOpen || RootGrid.XamlRoot is null) return;
+
+            _closeWarningDialogOpen = true;
+            try
+            {
+                int remaining = ViewModel.RunningAndQueuedJobs.Count;
+                var warnDialog = new ContentDialog
+                {
+                    XamlRoot = RootGrid.XamlRoot,
+                    Title = "Peringatan: Sinkronisasi Sedang Berjalan",
+                    Content = $"Saat ini SkyVault masih meng-upload {remaining} klip footage ke Google Drive ({ViewModel.OverallQueueSummary}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses upload yang sedang berjalan.",
+                    PrimaryButtonText = "Sembunyikan ke System Tray (Tetap Upload)",
+                    SecondaryButtonText = "Hentikan Upload & Keluar",
+                    CloseButtonText = "Batal (Tetap di SkyVault)",
+                    DefaultButton = ContentDialogButton.Primary
+                };
+
+                var choice = await warnDialog.ShowAsync();
+                if (choice == ContentDialogResult.Primary)
+                {
+                    sender.Hide();
+                    ViewModel.TrayService.ShowNotification(
+                        "SkyVault Berjalan di System Tray",
+                        "Proses upload footage ke Google Drive tetap dilanjutkan dengan aman di latar belakang.");
+                }
+                else if (choice == ContentDialogResult.Secondary)
+                {
+                    ViewModel.StopAllTransfersForExit();
+                    App.IsExplicitExitRequested = true;
+                    (Application.Current as App)?.CleanupServices();
+                    Close();
+                    Application.Current.Exit();
+                }
+            }
+            finally
+            {
+                _closeWarningDialogOpen = false;
+            }
+            return;
+        }
+
+        (Application.Current as App)?.CleanupServices();
+    }
+
+    public void RestoreFromTray()
+    {
+        AppWindow.Show();
+        Activate();
+    }
+}
