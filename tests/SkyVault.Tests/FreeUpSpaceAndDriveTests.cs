@@ -226,6 +226,54 @@ public sealed class FreeUpSpaceAndDriveTests : IDisposable
         Assert.False(CloudStreamService.IsRealGoogleDriveFileId("sv_05901115638144873360_0123456789abcdef0123456789abcdef"));
     }
 
+    [Fact]
+    public void AppUpdateService_ParsesGitHubReleaseJsonAndVerifiesSha256Manifest()
+    {
+        const string sampleReleaseJson = """
+            {
+              "tag_name": "v1.2.4",
+              "name": "SkyVault v1.2.4 — Faster Cloud Streaming",
+              "body": "- Added adaptive stream quality\n- Improved .MP4 hover previews",
+              "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.2.4",
+              "published_at": "2026-11-29T12:00:00Z",
+              "assets": [
+                {
+                  "name": "SkyVault-Setup-win-x64.exe",
+                  "size": 67128832,
+                  "browser_download_url": "https://github.com/WardanaID/skyvault/releases/download/v1.2.4/SkyVault-Setup-win-x64.exe"
+                },
+                {
+                  "name": "SkyVault-win-x64-portable.zip",
+                  "size": 91226112,
+                  "browser_download_url": "https://github.com/WardanaID/skyvault/releases/download/v1.2.4/SkyVault-win-x64-portable.zip"
+                },
+                {
+                  "name": "SHA256SUMS.txt",
+                  "size": 190,
+                  "browser_download_url": "https://github.com/WardanaID/skyvault/releases/download/v1.2.4/SHA256SUMS.txt"
+                }
+              ]
+            }
+            """;
+
+        var newerCheck = AppUpdateService.ParseGitHubLatestReleaseJson(sampleReleaseJson, new Version(1, 0, 0));
+        Assert.True(newerCheck.IsUpdateAvailable);
+        Assert.Equal("1.2.4", newerCheck.LatestVersion);
+        Assert.Equal("SkyVault-Setup-win-x64.exe", newerCheck.InstallerFileName);
+        Assert.Equal(67128832L, newerCheck.InstallerSizeBytes);
+        Assert.NotNull(newerCheck.ChecksumsDownloadUrl);
+
+        var sameCheck = AppUpdateService.ParseGitHubLatestReleaseJson(sampleReleaseJson, new Version(1, 2, 4));
+        Assert.False(sameCheck.IsUpdateAvailable);
+
+        const string sumsContent =
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  SkyVault-Setup-win-x64.exe\n" +
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  SkyVault-win-x64-portable.zip\n";
+
+        string? parsedSha = AppUpdateService.ParseExpectedSha256ForAsset(sumsContent, "SkyVault-Setup-win-x64.exe");
+        Assert.Equal("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", parsedSha);
+    }
+
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

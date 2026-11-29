@@ -84,6 +84,16 @@ jobs:
           & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" "installer/SkyVault.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Generate SHA-256 Integrity Checksums (SHA256SUMS.txt)
+        shell: pwsh
+        run: |
+          $lines = foreach ($file in @("artifacts/SkyVault-Setup-win-x64.exe", "artifacts/SkyVault-win-x64-portable.zip")) {
+            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path $file -Leaf)"
+          }
+          $lines | Set-Content -Path "artifacts/SHA256SUMS.txt" -Encoding UTF8
+          Get-Content "artifacts/SHA256SUMS.txt"
+
       - name: Upload Windows Installer Artifact (.exe)
         uses: actions/upload-artifact@v4
         with:
@@ -98,11 +108,12 @@ jobs:
           path: artifacts/SkyVault-win-x64-portable.zip
           retention-days: 30
 
-      - name: Publish GitHub Release (Installer .exe + Portable .zip) on Version Tag
+      - name: Publish GitHub Release (Installer .exe + Portable .zip + SHA256SUMS) on Version Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/SkyVault-Setup-win-x64.exe
             artifacts/SkyVault-win-x64-portable.zip
+            artifacts/SHA256SUMS.txt
           generate_release_notes: true
