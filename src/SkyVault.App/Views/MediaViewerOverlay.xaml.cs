@@ -1,0 +1,859 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
+using SkyVault.App.Converters;
+using SkyVault.App.Helpers;
+using SkyVault.App.Services;
+using SkyVault.App.ViewModels;
+using SkyVault.Core.Models;
+using SkyVault.Core.Services;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.System;
+
+namespace SkyVault.App.Views;
+
+public sealed partial class MediaViewerOverlay : UserControl
+{
+    private UnifiedFootageItem? _currentItem;
+    private List<UnifiedFootageItem> _playlist = [];
+    private int _currentIndex = -1;
+    private MainViewModel? _viewModel;
+    private List<TelemetryFrame> _srtFrames = [];
+    private readonly DispatcherTimer _hudSyncTimer;
+    private CancellationTokenSource? _loadCts;
+    private GoogleDriveSeekableStream? _activeCloudStream;
+    private CloudVirtualKeyframeStream? _activeKeyframeStream;
+    private FileStream? _activeLocalProxyStream;
+    private MediaSource? _activeMediaSource;
+    private TimeSpan _pendingResumePosition = TimeSpan.Zero;
+    private bool _keepNoticeBrieflyOnOpen;
+    private bool _suppressComboEvent;
+    private bool _isClosing;
+    private bool _triedFallbackForCurrent;
+
+    public event EventHandler<UnifiedFootageItem>? CloseRequested;
+
+    public MediaViewerOverlay()
+    {
+        InitializeComponent();
+        _hudSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _hudSyncTimer.Tick += OnHudSyncTick;
+    }
+
+    public async Task OpenItemAsync(UnifiedFootageItem item, MainViewModel viewModel)
+    {
+        _isClosing = false;
+        _viewModel = viewModel;
+        _playlist = viewModel.GetVisibleFlatItems();
+        _currentIndex = _playlist.FindIndex(x => x.UniqueKey == item.UniqueKey);
+        if (_currentIndex < 0)
+        {
+            _playlist = [item];
+            _currentIndex = 0;
+        }
+
+        PrepareImmediatePreviewPoster(item);
+        Visibility = Visibility.Visible;
+        Focus(FocusState.Programmatic);
+
+        CompositionMotionHelper.AnimateOverlayOpen(OverlayRootGrid, MediaStageContainer);
+
+        await BindItemAndStartMediaAsync(item, delayVideoDecodeMs: 135);
+    }
+
+    private void PrepareImmediatePreviewPoster(UnifiedFootageItem item)
+    {
+        StopMediaPlayback();
+        VideoPlayer.Visibility = Visibility.Collapsed;
+        StillPreviewImage.Visibility = Visibility.Visible;
+        CloudOnlyNotice.Visibility = Visibility.Collapsed;
+
+        string? posterPath = !item.IsVideo && !string.IsNullOrWhiteSpace(item.LocalFilePath) && File.Exists(item.LocalFilePath)
+            ? item.LocalFilePath
+            : item.ThumbnailPath;
+
+        StillPreviewImage.Source = !string.IsNullOrWhiteSpace(posterPath) && File.Exists(posterPath)
+            ? new BitmapImage(new Uri(posterPath, UriKind.Absolute))
+            : null;
+    }
+
+    private async Task BindItemAndStartMediaAsync(UnifiedFootageItem item, int delayVideoDecodeMs)
+    {
+        var prevCts = Interlocked.Exchange(ref _loadCts, new CancellationTokenSource());
+        prevCts?.Cancel();
+        prevCts?.Dispose();
+        var ct = _loadCts!.Token;
+
+        _currentItem = item;
+        _triedFallbackForCurrent = false;
+        _pendingResumePosition = TimeSpan.Zero;
+
+        TitleFileNameText.Text = item.FileName;
+        PositionCounterText.Text = $"{_currentIndex + 1} / {_playlist.Count}";
+        PrevMediaBtn.IsEnabled = _currentIndex > 0;
+        PrevMediaBtn.Opacity = _currentIndex > 0 ? 1.0 : 0.3;
+        NextMediaBtn.IsEnabled = _currentIndex < _playlist.Count - 1;
+        NextMediaBtn.Opacity = _currentIndex < _playlist.Count - 1 ? 1.0 : 0.3;
+
+        StatusPillBorder.Background = (Microsoft.UI.Xaml.Media.Brush)new SyncStatusToBadgeBrushConverter().Convert(item.SyncStatus, typeof(object), "", "");
+        StatusPillText.Text = !string.IsNullOrWhiteSpace(item.CloudAccountEmail)
+            ? $"Aman di {item.CloudAccountEmail}"
+            : (string)new SyncStatusToLabelConverter().Convert(item.SyncStatus, typeof(string), "", "");
+
+        OpenDriveWebBtn.Visibility = !string.IsNullOrWhiteSpace(item.CloudWebViewLink) ? Visibility.Visible : Visibility.Collapsed;
+
+        DetailSpecsText.Text = $"{item.ResolutionBadge}  |  {item.FormattedSize}\nDiambil: {item.CaptureTimeLocal:dd MMM yyyy HH:mm:ss}";
+        DetailLocalPathText.Text = !string.IsNullOrWhiteSpace(item.LocalFilePath)
+            ? $"{item.LocalFilePath}{(item.HasSrt ? " (+ .SRT)" : "")}{(item.HasProxy ? " (+ Proxy)" : "")}"
+            : "Tidak ada di kartu memori (Diputar langsung dari Cloud)";
+        DetailCloudPathText.Text = !string.IsNullOrWhiteSpace(item.CloudAccountEmail)
+            ? $"{item.CloudAccountEmail}\n/{item.CloudFolderPath}/{item.FileName}"
+            : "Belum di-upload ke Google Drive";
+        DetailLocalMd5Text.Text = $"Lokal : {(string.IsNullOrWhiteSpace(item.Md5Checksum) ? "Dihitung saat sync" : item.Md5Checksum)}";
+        DetailCloudMd5Text.Text = $"Cloud : {(string.IsNullOrWhiteSpace(item.CloudMd5Checksum) ? "--" : item.CloudMd5Checksum)}";
+
+        bool hasProxyOnDisk = !string.IsNullOrWhiteSpace(item.LocalProxyPath) && File.Exists(item.LocalProxyPath);
+        string? originalVideoPath = GetOriginalVideoPath(item);
+        bool isCloudStreamVideo = item.IsVideo &&
+                                  string.IsNullOrWhiteSpace(originalVideoPath) &&
+                                  !hasProxyOnDisk &&
+                                  !string.IsNullOrWhiteSpace(item.CloudFileId);
+
+        ConfigureQualitySelectorUi(item, hasProxyOnDisk, originalVideoPath, isCloudStreamVideo);
+
+        _srtFrames = [];
+        UpdateHudVisibility();
+
+        _ = LoadSrtTelemetryInBackgroundAsync(item, ct);
+
+        if (delayVideoDecodeMs > 0)
+        {
+            try { await Task.Delay(delayVideoDecodeMs, ct); }
+            catch (OperationCanceledException) { return; }
+        }
+
+        if (ct.IsCancellationRequested) return;
+        await StartMediaElementAsync(
+            preferProxy: hasProxyOnDisk,
+            cloudQualityOverride: null,
+            resumePosition: TimeSpan.Zero,
+            ct);
+    }
+
+    private void ConfigureQualitySelectorUi(
+        UnifiedFootageItem item,
+        bool hasProxyOnDisk,
+        string? originalVideoPath,
+        bool isCloudStreamVideo)
+    {
+        _suppressComboEvent = true;
+        PlaybackQualityCombo.Items.Clear();
+
+        if (item.IsVideo && hasProxyOnDisk && !string.IsNullOrWhiteSpace(originalVideoPath))
+        {
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Proxy Cepat (.LRF / .LRV)", Tag = "LocalProxy" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Resolusi Asli (.MP4 / .MOV)", Tag = "LocalOriginal" });
+            PlaybackQualityCombo.SelectedIndex = 0;
+            PlaybackQualityCombo.Visibility = Visibility.Visible;
+            OriginalSourceBadge.Visibility = Visibility.Collapsed;
+        }
+        else if (isCloudStreamVideo)
+        {
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Otomatis (Adaptif)", Tag = "Auto" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Hemat Data (-95%)", Tag = "DataSaver" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Standar (Buffer Ekstra)", Tag = "StandardBuffered" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Asli (Raw 2.7K / 4K)", Tag = "Original" });
+
+            var savedQuality = _viewModel?.Settings.CloudStreamQuality ?? CloudStreamQuality.Auto;
+            PlaybackQualityCombo.SelectedIndex = savedQuality switch
+            {
+                CloudStreamQuality.DataSaver => 1,
+                CloudStreamQuality.StandardBuffered => 2,
+                CloudStreamQuality.Original => 3,
+                _ => 0
+            };
+
+            PlaybackQualityCombo.Visibility = Visibility.Visible;
+            OriginalSourceBadge.Visibility = Visibility.Collapsed;
+        }
+        else if (item.IsVideo && !string.IsNullOrWhiteSpace(originalVideoPath))
+        {
+            PlaybackQualityCombo.Visibility = Visibility.Collapsed;
+            OriginalSourceBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PlaybackQualityCombo.Visibility = Visibility.Collapsed;
+            OriginalSourceBadge.Visibility = Visibility.Collapsed;
+        }
+
+        _suppressComboEvent = false;
+    }
+
+    private async Task LoadSrtTelemetryInBackgroundAsync(UnifiedFootageItem item, CancellationToken ct)
+    {
+        if (_viewModel is null) return;
+
+        try
+        {
+            string? srtPath = !string.IsNullOrWhiteSpace(item.LocalSrtPath) && File.Exists(item.LocalSrtPath)
+                ? item.LocalSrtPath
+                : null;
+
+            if (srtPath is null && item.CloudHasCompanionSrt && !string.IsNullOrWhiteSpace(item.CloudFileId))
+            {
+                var acc = ResolveCloudAccount(item);
+                if (acc is not null)
+                {
+                    srtPath = await _viewModel.CloudStreams.TryFetchCompanionSrtAsync(
+                        acc,
+                        item.CloudFileId,
+                        item.BaseName,
+                        ct).ConfigureAwait(false);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(srtPath) && File.Exists(srtPath) && !ct.IsCancellationRequested)
+            {
+                var parsed = await Task.Run(() => _viewModel.SrtParser.ParseFileAsync(srtPath, ct), ct).ConfigureAwait(false);
+                if (!ct.IsCancellationRequested && _currentItem?.UniqueKey == item.UniqueKey)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_currentItem?.UniqueKey != item.UniqueKey) return;
+                        _srtFrames = parsed;
+                        UpdateHudVisibility();
+                        if (_srtFrames.Count > 0 && VideoPlayer.Visibility == Visibility.Visible)
+                        {
+                            _hudSyncTimer.Start();
+                        }
+                    });
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private GoogleAccountProfile? ResolveCloudAccount(UnifiedFootageItem item)
+    {
+        if (_viewModel is null) return null;
+        return _viewModel.Accounts.FirstOrDefault(a => a.AccountId == item.CloudAccountId)
+               ?? _viewModel.Accounts.FirstOrDefault(a => string.Equals(a.Email, item.CloudAccountEmail, StringComparison.OrdinalIgnoreCase))
+               ?? _viewModel.ActiveTargetAccount
+               ?? _viewModel.Accounts.FirstOrDefault();
+    }
+
+    private async Task StartMediaElementAsync(
+        bool preferProxy,
+        CloudStreamQuality? cloudQualityOverride,
+        TimeSpan resumePosition,
+        CancellationToken ct)
+    {
+        StopMediaPlayback();
+        if (_currentItem is null || _viewModel is null) return;
+
+        var item = _currentItem;
+        _pendingResumePosition = resumePosition;
+        _keepNoticeBrieflyOnOpen = false;
+
+        if (!item.IsVideo)
+        {
+            VideoPlayer.Visibility = Visibility.Collapsed;
+            StillPreviewImage.Visibility = Visibility.Visible;
+
+            if (string.IsNullOrWhiteSpace(item.LocalFilePath) || !File.Exists(item.LocalFilePath))
+            {
+                var acc = ResolveCloudAccount(item);
+                if (acc is not null && !string.IsNullOrWhiteSpace(item.CloudFileId))
+                {
+                    CloudOnlyNoticeText.Text = "Memuat foto resolusi penuh dari Google Drive...";
+                    CloudOnlyNotice.Visibility = Visibility.Visible;
+
+                    string? downloadedPhoto = await Task.Run(
+                        () => _viewModel.CloudStreams.TryDownloadCloudPhotoAsync(acc, item.CloudFileId, item.FileName, ct),
+                        ct);
+
+                    if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey) return;
+                    CloudOnlyNotice.Visibility = Visibility.Collapsed;
+
+                    if (!string.IsNullOrWhiteSpace(downloadedPhoto) && File.Exists(downloadedPhoto))
+                    {
+                        StillPreviewImage.Source = new BitmapImage(new Uri(downloadedPhoto, UriKind.Absolute));
+                    }
+                }
+            }
+            return;
+        }
+
+        string? proxyPath = !string.IsNullOrWhiteSpace(item.LocalProxyPath) && File.Exists(item.LocalProxyPath)
+            ? item.LocalProxyPath
+            : null;
+        string? origPath = GetOriginalVideoPath(item);
+
+        string? chosenLocalPath = (preferProxy && proxyPath is not null)
+            ? proxyPath
+            : (origPath ?? proxyPath);
+
+        if (!string.IsNullOrWhiteSpace(chosenLocalPath) && File.Exists(chosenLocalPath))
+        {
+            CloudOnlyNotice.Visibility = Visibility.Collapsed;
+            VideoPlayer.Visibility = Visibility.Visible;
+
+            EnsureMediaFailedHook();
+            string ext = Path.GetExtension(chosenLocalPath);
+            if (ext.Equals(".lrv", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".lrf", StringComparison.OrdinalIgnoreCase))
+            {
+                string sniffedMime = HoverPreviewService.SniffContainerMimeType(chosenLocalPath);
+                _activeLocalProxyStream = new FileStream(chosenLocalPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
+                _activeMediaSource = MediaSource.CreateFromStream(_activeLocalProxyStream.AsRandomAccessStream(), sniffedMime);
+            }
+            else
+            {
+                _activeMediaSource = MediaSource.CreateFromUri(new Uri(chosenLocalPath, UriKind.Absolute));
+            }
+
+            VideoPlayer.Source = _activeMediaSource;
+            if (_srtFrames.Count > 0)
+            {
+                _hudSyncTimer.Start();
+            }
+            return;
+        }
+
+        // Direct In-App Cloud Streaming with Stream Quality Control
+        var cloudAcc = ResolveCloudAccount(item);
+        if (cloudAcc is not null && CloudStreamService.IsRealGoogleDriveFileId(item.CloudFileId) && item.SizeBytes > 0)
+        {
+            var effectiveQuality = cloudQualityOverride ?? _viewModel.Settings.CloudStreamQuality;
+            await StartCloudVideoStreamAsync(item, cloudAcc, effectiveQuality, ct);
+        }
+        else
+        {
+            VideoPlayer.Visibility = Visibility.Collapsed;
+            StillPreviewImage.Visibility = Visibility.Visible;
+            CloudOnlyNoticeText.Text = cloudAcc is null
+                ? "Akun Google Drive sumber tidak terhubung."
+                : "ID berkas Google Drive belum tersinkron penuh — silakan klik Segarkan di menu Akun.";
+            CloudOnlyNotice.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task StartCloudVideoStreamAsync(
+        UnifiedFootageItem item,
+        GoogleAccountProfile cloudAcc,
+        CloudStreamQuality quality,
+        CancellationToken ct)
+    {
+        if (_viewModel is null) return;
+
+        VideoPlayer.Visibility = Visibility.Visible;
+        CloudOnlyNotice.Visibility = Visibility.Visible;
+        EnsureMediaFailedHook();
+
+        try
+        {
+            // 1. Data-Saver Mode (-95% Quota): Faststart Virtual Keyframe MP4 Stream
+            if (quality == CloudStreamQuality.DataSaver)
+            {
+                bool startedSaver = await TryStartDataSaverKeyframeStreamAsync(
+                    item,
+                    cloudAcc,
+                    autoSwitchedReason: null,
+                    ct);
+                if (startedSaver) return;
+                // Fallback if unusual container
+            }
+
+            // 2. For Auto or StandardBuffered: first check if a lightweight companion proxy (.LRV / .LRF) exists in Google Drive
+            if (quality is CloudStreamQuality.Auto or CloudStreamQuality.StandardBuffered)
+            {
+                CloudOnlyNoticeText.Text = $"Menghubungkan stream dari Google Drive ({cloudAcc.Email})...";
+                var cloudProxy = await Task.Run(
+                    () => _viewModel.CloudStreams.TryFindCompanionProxyFileAsync(cloudAcc, item.CloudFileId!, item.BaseName, ct),
+                    ct);
+
+                if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey) return;
+
+                if (cloudProxy is { SizeBytes: > 0 } proxyInfo)
+                {
+                    CloudOnlyNoticeText.Text = $"Memutar Proxy Ringan Cloud ({UnifiedFootageItem.FormatBytes(proxyInfo.SizeBytes)})...";
+                    _activeCloudStream = new GoogleDriveSeekableStream(
+                        _viewModel.CloudStreams,
+                        cloudAcc,
+                        proxyInfo.ProxyFileId,
+                        proxyInfo.SizeBytes,
+                        blockSizeBytes: 1024 * 1024,
+                        maxCachedBlocks: 8,
+                        enableReadAhead: true,
+                        prefetchAheadBlocks: 3);
+
+                    await Task.Run(() => _activeCloudStream.PrebufferInitialAsync(1024 * 1024, null, ct), ct);
+                    if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey) return;
+
+                    _activeMediaSource = MediaSource.CreateFromStream(_activeCloudStream, "video/mp4");
+                    VideoPlayer.Source = _activeMediaSource;
+                    if (_srtFrames.Count > 0) _hudSyncTimer.Start();
+                    return;
+                }
+            }
+
+            // 3. Auto Mode Network Speed Probe vs Video Bitrate
+            if (quality == CloudStreamQuality.Auto)
+            {
+                CloudOnlyNoticeText.Text = "Mengukur kecepatan jaringan & menyiapkan buffer Cloud...";
+                var candidateStream = new GoogleDriveSeekableStream(
+                    _viewModel.CloudStreams,
+                    cloudAcc,
+                    item.CloudFileId!,
+                    item.SizeBytes,
+                    blockSizeBytes: 4 * 1024 * 1024,
+                    maxCachedBlocks: 9,
+                    enableReadAhead: true,
+                    prefetchAheadBlocks: 4);
+
+                await Task.Run(() => candidateStream.PrebufferInitialAsync(
+                    4 * 1024 * 1024,
+                    pct => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_currentItem?.UniqueKey == item.UniqueKey)
+                        {
+                            CloudOnlyNoticeText.Text = $"Menyiapkan buffer adaptif... {pct}%";
+                        }
+                    }),
+                    ct), ct);
+
+                if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey)
+                {
+                    candidateStream.Dispose();
+                    return;
+                }
+
+                double durationSec = item.DurationMs > 500 ? (item.DurationMs / 1000.0) : 30.0;
+                double clipBytesPerSec = item.SizeBytes / Math.Max(1.0, durationSec);
+                double netBytesPerSec = candidateStream.MeasuredThroughputBytesPerSec;
+
+                // If network speed is significantly below raw 2.7K/4K bitrate (< 72%), auto-engage Data-Saver so video doesn't stutter!
+                if (netBytesPerSec > 10_000 && clipBytesPerSec > 1_500_000 && netBytesPerSec < (clipBytesPerSec * 0.72))
+                {
+                    candidateStream.Dispose();
+                    string reason = $"Koneksi ({UnifiedFootageItem.FormatBytes((long)netBytesPerSec)}/dtk) di bawah bitrate asli — Mode Hemat Data Aktif";
+                    bool switched = await TryStartDataSaverKeyframeStreamAsync(item, cloudAcc, reason, ct);
+                    if (switched) return;
+
+                    // Recreate if non-MP4 fallback needed
+                    candidateStream = new GoogleDriveSeekableStream(
+                        _viewModel.CloudStreams,
+                        cloudAcc,
+                        item.CloudFileId!,
+                        item.SizeBytes,
+                        blockSizeBytes: 4 * 1024 * 1024,
+                        maxCachedBlocks: 9,
+                        enableReadAhead: true,
+                        prefetchAheadBlocks: 4);
+                }
+
+                _activeCloudStream = candidateStream;
+            }
+            else if (quality == CloudStreamQuality.StandardBuffered)
+            {
+                // 4. Standard Buffered Mode: Deep 12 MB parallel pre-buffer + 40 MB 4-lane sliding cache for bursty Wi-Fi
+                _activeCloudStream = new GoogleDriveSeekableStream(
+                    _viewModel.CloudStreams,
+                    cloudAcc,
+                    item.CloudFileId!,
+                    item.SizeBytes,
+                    blockSizeBytes: 4 * 1024 * 1024,
+                    maxCachedBlocks: 10,
+                    enableReadAhead: true,
+                    prefetchAheadBlocks: 4);
+
+                long prebufferBytes = Math.Min(item.SizeBytes, 12L * 1024 * 1024);
+                await Task.Run(() => _activeCloudStream.PrebufferInitialAsync(
+                    prebufferBytes,
+                    pct => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_currentItem?.UniqueKey == item.UniqueKey)
+                        {
+                            CloudOnlyNoticeText.Text = $"Memuat buffer halus ({UnifiedFootageItem.FormatBytes(prebufferBytes)})... {pct}%";
+                        }
+                    }),
+                    ct), ct);
+
+                if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey) return;
+            }
+            else
+            {
+                // 5. Original Raw Mode: Fast 4 MB warm + 4-lane parallel HTTP/2 streaming
+                CloudOnlyNoticeText.Text = $"Streaming kualitas asli ({item.ResolutionBadge}) dari Google Drive...";
+                _activeCloudStream = new GoogleDriveSeekableStream(
+                    _viewModel.CloudStreams,
+                    cloudAcc,
+                    item.CloudFileId!,
+                    item.SizeBytes,
+                    blockSizeBytes: 4 * 1024 * 1024,
+                    maxCachedBlocks: 8,
+                    enableReadAhead: true,
+                    prefetchAheadBlocks: 4);
+
+                await Task.Run(() => _activeCloudStream.PrebufferInitialAsync(4 * 1024 * 1024, null, ct), ct);
+                if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey) return;
+            }
+
+            string mime = Path.GetExtension(item.FileName).Equals(".mov", StringComparison.OrdinalIgnoreCase)
+                ? "video/quicktime"
+                : "video/mp4";
+
+            _activeMediaSource = MediaSource.CreateFromStream(_activeCloudStream!, mime);
+            VideoPlayer.Source = _activeMediaSource;
+
+            if (_srtFrames.Count > 0)
+            {
+                _hudSyncTimer.Start();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            CloudOnlyNoticeText.Text = $"Gagal menyiapkan stream Cloud: {ex.Message}";
+            CloudOnlyNotice.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task<bool> TryStartDataSaverKeyframeStreamAsync(
+        UnifiedFootageItem item,
+        GoogleAccountProfile cloudAcc,
+        string? autoSwitchedReason,
+        CancellationToken ct)
+    {
+        if (_viewModel is null) return false;
+
+        CloudOnlyNoticeText.Text = autoSwitchedReason ?? "Menyiapkan stream Hemat Data (-95% kuota)...";
+        CloudOnlyNotice.Visibility = Visibility.Visible;
+
+        var index = await Task.Run(
+            () => Mp4CloudKeyframeService.GetOrFetchVideoIndexAsync(
+                _viewModel.CloudStreams,
+                cloudAcc,
+                item.CloudFileId!,
+                item.SizeBytes,
+                ct),
+            ct);
+
+        if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey || index is null)
+        {
+            return false;
+        }
+
+        var plan = Mp4CloudKeyframeService.BuildStreamingKeyframePlan(index, maxTargetBytesPerSecond: 420 * 1024);
+        if (plan is null) return false;
+
+        var kfStream = new CloudVirtualKeyframeStream(_viewModel.CloudStreams, cloudAcc, item.CloudFileId!, plan);
+        await Task.Run(() => kfStream.WarmInitialSlicesAsync(3, ct), ct);
+
+        if (ct.IsCancellationRequested || _currentItem?.UniqueKey != item.UniqueKey)
+        {
+            kfStream.Dispose();
+            return false;
+        }
+
+        int savedPct = item.SizeBytes > 0
+            ? (int)Math.Clamp(100 - ((plan.TotalCloudPayloadBytes * 100) / item.SizeBytes), 50, 99)
+            : 95;
+
+        CloudOnlyNoticeText.Text = autoSwitchedReason ??
+            $"Mode Hemat Data Aktif ({UnifiedFootageItem.FormatBytes(plan.TotalCloudPayloadBytes)} vs {item.FormattedSize}, hemat {savedPct}%)";
+        _keepNoticeBrieflyOnOpen = true;
+
+        _activeKeyframeStream = kfStream;
+        _activeMediaSource = MediaSource.CreateFromStream(_activeKeyframeStream, "video/mp4");
+        VideoPlayer.Source = _activeMediaSource;
+
+        if (_srtFrames.Count > 0)
+        {
+            _hudSyncTimer.Start();
+        }
+        return true;
+    }
+
+    private void EnsureMediaFailedHook()
+    {
+        if (VideoPlayer.MediaPlayer is null)
+        {
+            VideoPlayer.SetMediaPlayer(new MediaPlayer { AutoPlay = true });
+        }
+
+        VideoPlayer.MediaPlayer!.MediaFailed -= OnMediaPlayerFailed;
+        VideoPlayer.MediaPlayer.MediaFailed += OnMediaPlayerFailed;
+        VideoPlayer.MediaPlayer.MediaOpened -= OnMediaPlayerOpened;
+        VideoPlayer.MediaPlayer.MediaOpened += OnMediaPlayerOpened;
+    }
+
+    private void OnMediaPlayerOpened(MediaPlayer sender, object args)
+    {
+        var resumeTarget = _pendingResumePosition;
+        _pendingResumePosition = TimeSpan.Zero;
+        bool keepBriefly = _keepNoticeBrieflyOnOpen;
+        _keepNoticeBrieflyOnOpen = false;
+
+        if (resumeTarget > TimeSpan.FromMilliseconds(250) &&
+            sender.PlaybackSession.CanSeek &&
+            resumeTarget < sender.PlaybackSession.NaturalDuration)
+        {
+            try { sender.PlaybackSession.Position = resumeTarget; } catch { }
+        }
+
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (keepBriefly)
+            {
+                await Task.Delay(2400);
+            }
+            if (CloudOnlyNotice.Visibility == Visibility.Visible)
+            {
+                CloudOnlyNotice.Visibility = Visibility.Collapsed;
+            }
+        });
+    }
+
+    private void OnMediaPlayerFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
+    {
+        AppDiagnosticsLogger.LogWarning(
+            "MediaPlayer",
+            $"Pemutaran media kendala ({args.Error}): {args.ErrorMessage}",
+            _currentItem?.FileName);
+
+        if (_triedFallbackForCurrent || _currentItem is null) return;
+        _triedFallbackForCurrent = true;
+
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (_currentItem is null) return;
+            string? orig = GetOriginalVideoPath(_currentItem);
+            if (!string.IsNullOrWhiteSpace(orig) && File.Exists(orig))
+            {
+                _suppressComboEvent = true;
+                PlaybackQualityCombo.Visibility = Visibility.Collapsed;
+                OriginalSourceBadge.Visibility = Visibility.Visible;
+                _suppressComboEvent = false;
+                await StartMediaElementAsync(
+                    preferProxy: false,
+                    cloudQualityOverride: null,
+                    resumePosition: TimeSpan.Zero,
+                    CancellationToken.None);
+            }
+            else if (!string.IsNullOrWhiteSpace(_currentItem.CloudFileId))
+            {
+                // If virtual keyframe stream encountered an exotic codec profile, fall back to direct range stream
+                await StartMediaElementAsync(
+                    preferProxy: false,
+                    cloudQualityOverride: CloudStreamQuality.Original,
+                    resumePosition: TimeSpan.Zero,
+                    CancellationToken.None);
+            }
+        });
+    }
+
+    private static string? GetOriginalVideoPath(UnifiedFootageItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.LocalFilePath) && File.Exists(item.LocalFilePath))
+            return item.LocalFilePath;
+        if (!string.IsNullOrWhiteSpace(item.StagingFilePath) && File.Exists(item.StagingFilePath))
+            return item.StagingFilePath;
+        return null;
+    }
+
+    private async void OnPreviousMediaClicked(object sender, RoutedEventArgs e) => await StepMediaAsync(-1);
+    private async void OnNextMediaClicked(object sender, RoutedEventArgs e) => await StepMediaAsync(+1);
+
+    private async Task StepMediaAsync(int delta)
+    {
+        int nextIdx = _currentIndex + delta;
+        if (nextIdx < 0 || nextIdx >= _playlist.Count) return;
+
+        _currentIndex = nextIdx;
+        var nextItem = _playlist[_currentIndex];
+        PrepareImmediatePreviewPoster(nextItem);
+        CompositionMotionHelper.AnimateHorizontalMediaStep(MediaStageContainer, isNext: delta > 0);
+        await BindItemAndStartMediaAsync(nextItem, delayVideoDecodeMs: 90);
+    }
+
+    private async void OnOverlayKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Left:
+                e.Handled = true;
+                await StepMediaAsync(-1);
+                break;
+            case VirtualKey.Right:
+                e.Handled = true;
+                await StepMediaAsync(+1);
+                break;
+            case VirtualKey.Escape:
+                e.Handled = true;
+                await CloseSmoothlyAsync();
+                break;
+            case VirtualKey.Space:
+                if (VideoPlayer.Visibility == Visibility.Visible && VideoPlayer.MediaPlayer is { } mp)
+                {
+                    e.Handled = true;
+                    if (mp.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+                        mp.Pause();
+                    else
+                        mp.Play();
+                }
+                break;
+        }
+    }
+
+    private void OnHudSyncTick(object? sender, object e)
+    {
+        if (_srtFrames.Count == 0 || VideoPlayer.MediaPlayer?.PlaybackSession is null) return;
+
+        var pos = VideoPlayer.MediaPlayer.PlaybackSession.Position;
+        var frame = SrtTelemetryParser.FindFrameAt(_srtFrames, pos);
+        if (frame is null) return;
+
+        HudAltText.Text = frame.RelativeAltitudeMeters.HasValue ? $"ALT (H): {frame.RelativeAltitudeMeters.Value:0.0} m" : "ALT (H): --";
+        HudDistText.Text = frame.DistanceMeters.HasValue ? $"DIST (D): {frame.DistanceMeters.Value:0.0} m" : "DIST (D): --";
+        HudSpeedText.Text = frame.SpeedMps.HasValue ? $"SPD: {frame.SpeedMps.Value:0.0} m/s" : "SPD: --";
+        HudGpsText.Text = frame.HasGps ? $"GPS: {frame.Latitude:0.00000}, {frame.Longitude:0.00000}" : "GPS: Tidak tersedia";
+
+        string iso = frame.Iso.HasValue ? $"ISO {frame.Iso.Value}" : "ISO --";
+        string sh = !string.IsNullOrWhiteSpace(frame.Shutter) ? frame.Shutter : "--";
+        string fn = frame.FNumber.HasValue ? $"f/{frame.FNumber.Value:0.0}" : "";
+        string ev = frame.Ev.HasValue ? $"EV {frame.Ev.Value:+0.0;-0.0;0}" : "EV 0";
+        HudCameraText.Text = $"{iso}  |  {sh}  {(string.IsNullOrEmpty(fn) ? "" : $"|  {fn}  ")}|  {ev}";
+    }
+
+    private async void OnPlaybackQualityChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressComboEvent || _currentItem is null || PlaybackQualityCombo.SelectedItem is not ComboBoxItem cbi || cbi.Tag is not string tag)
+        {
+            return;
+        }
+
+        var prevCts = Interlocked.Exchange(ref _loadCts, new CancellationTokenSource());
+        prevCts?.Cancel();
+        prevCts?.Dispose();
+        var ct = _loadCts!.Token;
+
+        TimeSpan currentPos = VideoPlayer.MediaPlayer?.PlaybackSession?.Position ?? TimeSpan.Zero;
+        _triedFallbackForCurrent = false;
+
+        if (tag is "LocalProxy" or "LocalOriginal")
+        {
+            await StartMediaElementAsync(
+                preferProxy: tag == "LocalProxy",
+                cloudQualityOverride: null,
+                resumePosition: currentPos,
+                ct);
+            return;
+        }
+
+        if (Enum.TryParse<CloudStreamQuality>(tag, ignoreCase: true, out var chosenCloudQuality))
+        {
+            if (_viewModel is not null)
+            {
+                _viewModel.Settings.CloudStreamQuality = chosenCloudQuality;
+                var settingsSnap = _viewModel.Settings;
+                _ = Task.Run(() => _viewModel.Database.SaveSettingsAsync(settingsSnap));
+            }
+
+            await StartMediaElementAsync(
+                preferProxy: false,
+                cloudQualityOverride: chosenCloudQuality,
+                resumePosition: currentPos,
+                ct);
+        }
+    }
+
+    private void OnHudToggleChanged(object sender, RoutedEventArgs e) => UpdateHudVisibility();
+
+    private void UpdateHudVisibility()
+    {
+        if (TelemetryHudPanel is null) return;
+        TelemetryHudPanel.Visibility = (HudToggleBtn?.IsChecked == true && _srtFrames.Count > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void OnOpenInDriveClicked(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_currentItem?.CloudWebViewLink))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = _currentItem.CloudWebViewLink,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                _viewModel?.RaiseToast($"Gagal membuka browser: {ex.Message}");
+            }
+        }
+    }
+
+    private async void OnBackClicked(object sender, RoutedEventArgs e)
+    {
+        await CloseSmoothlyAsync();
+    }
+
+    private async Task CloseSmoothlyAsync()
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+
+        _loadCts?.Cancel();
+        StopMediaPlayback();
+        VideoPlayer.Visibility = Visibility.Collapsed;
+        StillPreviewImage.Visibility = Visibility.Visible;
+
+        await CompositionMotionHelper.AnimateOverlayCloseAsync(OverlayRootGrid, MediaStageContainer);
+
+        if (_currentItem is not null)
+        {
+            CloseRequested?.Invoke(this, _currentItem);
+        }
+        else
+        {
+            Visibility = Visibility.Collapsed;
+        }
+        _isClosing = false;
+    }
+
+    private void StopMediaPlayback()
+    {
+        _hudSyncTimer.Stop();
+        try
+        {
+            if (VideoPlayer.Source is not null)
+            {
+                VideoPlayer.MediaPlayer?.Pause();
+                VideoPlayer.Source = null;
+            }
+            _activeMediaSource?.Dispose();
+            _activeMediaSource = null;
+            _activeCloudStream?.Dispose();
+            _activeCloudStream = null;
+            _activeKeyframeStream?.Dispose();
+            _activeKeyframeStream = null;
+            _activeLocalProxyStream?.Dispose();
+            _activeLocalProxyStream = null;
+        }
+        catch
+        {
+        }
+    }
+}
