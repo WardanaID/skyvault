@@ -696,6 +696,10 @@ public sealed class SkyVaultDatabase
         {
             model.CloudStreamQuality = parsedQ;
         }
+        if (map.TryGetValue(nameof(model.AutoCheckUpdates), out var acu) && bool.TryParse(acu, out var acub))
+        {
+            model.AutoCheckUpdates = acub;
+        }
         return model;
     }
 
@@ -715,7 +719,8 @@ public sealed class SkyVaultDatabase
             [nameof(settings.MinimizeToTray)] = settings.MinimizeToTray.ToString(),
             [nameof(settings.VerifyLiveBeforeDelete)] = settings.VerifyLiveBeforeDelete.ToString(),
             [nameof(settings.DefaultSessionLabel)] = settings.DefaultSessionLabel ?? string.Empty,
-            [nameof(settings.CloudStreamQuality)] = settings.CloudStreamQuality.ToString()
+            [nameof(settings.CloudStreamQuality)] = settings.CloudStreamQuality.ToString(),
+            [nameof(settings.AutoCheckUpdates)] = settings.AutoCheckUpdates.ToString()
         };
 
         foreach (var kv in pairs)

@@ -33,6 +33,7 @@ public sealed partial class SettingsPage : Page
             SyncProxyCheck.IsChecked = ViewModel.Settings.SyncProxyFiles;
             MinimizeTrayCheck.IsChecked = ViewModel.Settings.MinimizeToTray;
             VerifyLiveCheck.IsChecked = ViewModel.Settings.VerifyLiveBeforeDelete;
+            AutoCheckUpdatesBox.IsChecked = ViewModel.Settings.AutoCheckUpdates;
             _loading = false;
         };
     }
@@ -70,7 +71,23 @@ public sealed partial class SettingsPage : Page
         ViewModel.Settings.SyncProxyFiles = SyncProxyCheck.IsChecked == true;
         ViewModel.Settings.MinimizeToTray = MinimizeTrayCheck.IsChecked == true;
         ViewModel.Settings.VerifyLiveBeforeDelete = VerifyLiveCheck.IsChecked == true;
+        ViewModel.Settings.AutoCheckUpdates = AutoCheckUpdatesBox.IsChecked == true;
         await ViewModel.Database.SaveSettingsAsync(ViewModel.Settings);
+    }
+
+    private async void OnCheckUpdateNowClicked(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateNowBtn.IsEnabled = false;
+        CheckUpdateNowBtnText.Text = "Memeriksa...";
+        try
+        {
+            await ViewModel.CheckForAppUpdatesAsync(isManualUserCheck: true);
+        }
+        finally
+        {
+            CheckUpdateNowBtn.IsEnabled = true;
+            CheckUpdateNowBtnText.Text = "Periksa Pembaruan";
+        }
     }
 
     private void OnCopyErrorLogsClicked(object sender, RoutedEventArgs e)

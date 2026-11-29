@@ -99,6 +99,44 @@
                 </StackPanel>
             </Border>
 
+            <!-- App Version & Automatic Updates Section -->
+            <Border Style="{StaticResource VaultCardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <ic:VaultIcon Symbol="ArrowDownload" FontSize="18" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Pembaruan Aplikasi Otomatis (GitHub Releases)" FontWeight="Bold" />
+                                <TextBlock Text="{x:Bind ViewModel.CurrentAppVersionDisplay, Mode=OneWay}"
+                                           FontSize="12"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Button x:Name="CheckUpdateNowBtn"
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Click="OnCheckUpdateNowClicked"
+                                Style="{StaticResource VaultPrimaryButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <ic:VaultIcon Symbol="ArrowSync" FontSize="13" />
+                                <TextBlock x:Name="CheckUpdateNowBtnText" Text="Periksa Pembaruan" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <CheckBox x:Name="AutoCheckUpdatesBox"
+                              Content="Periksa pembaruan rilis baru secara otomatis saat aplikasi dibuka"
+                              Checked="OnToggleChanged"
+                              Unchecked="OnToggleChanged" />
+                </StackPanel>
+            </Border>
+
             <!-- Diagnostic & Error Log Section -->
             <Border Style="{StaticResource VaultCardBorderStyle}">
                 <StackPanel Spacing="12">

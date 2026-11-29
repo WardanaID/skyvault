@@ -56,6 +56,23 @@
 
             <!-- Right Status Pills -->
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button x:Name="UpdateAvailablePillButton"
+                        Click="OnUpdatePillClicked"
+                        Padding="11,5"
+                        CornerRadius="14"
+                        Background="#2810B981"
+                        BorderBrush="{ThemeResource VaultEmeraldBrush}"
+                        Visibility="{x:Bind ViewModel.UpdateAvailableVisibility, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ic:VaultIcon Symbol="ArrowDownload" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.UpdatePillText, Mode=OneWay}"
+                                   FontSize="12"
+                                   FontWeight="Bold"
+                                   Foreground="{ThemeResource VaultEmeraldBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
                 <Button x:Name="SpeedPillButton"
                         Click="OnSpeedPillClicked"
                         Padding="10,5"

@@ -145,6 +145,24 @@ public sealed partial class MainWindow : Window
         await MediaOverlay.OpenItemAsync(item, ViewModel);
     }
 
+    private async void OnUpdatePillClicked(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.LatestUpdateInfo is { } info)
+        {
+            await ShowAppUpdateDialogAsync(info);
+        }
+    }
+
+    public async Task ShowAppUpdateDialogAsync(SkyVault.Core.Services.AppUpdateCheckResult releaseInfo)
+    {
+        if (RootGrid.XamlRoot is null) return;
+        var dlg = new Views.Dialogs.AppUpdateDialog(ViewModel, releaseInfo)
+        {
+            XamlRoot = RootGrid.XamlRoot
+        };
+        await dlg.ShowAsync();
+    }
+
     private void OnMediaOverlayCloseRequested(object? sender, UnifiedFootageItem closedItem)
     {
         MediaOverlay.Visibility = Visibility.Collapsed;

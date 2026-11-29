@@ -26,6 +26,7 @@ public sealed partial class MainViewModel : ObservableObject
     public StagingAndCleanupService StagingService { get; }
     public ThumbnailExtractorService ThumbnailService { get; }
     public HoverPreviewService HoverPreview { get; }
+    public AppUpdateService UpdateService { get; }
     public SystemTrayService TrayService { get; }
     public LocalizationService Loc => LocalizationService.Instance;
 
@@ -184,6 +185,20 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _isCurrentFileIndeterminate;
 
+    // Seamless In-App Auto-Update state
+    public string CurrentAppVersionDisplay => $"SkyVault v{AppUpdateService.GetCurrentVersionString()} (Windows x64)";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UpdateAvailableVisibility))]
+    private bool _isUpdateAvailable;
+
+    public Visibility UpdateAvailableVisibility => IsUpdateAvailable ? Visibility.Visible : Visibility.Collapsed;
+
+    [ObservableProperty]
+    private string _updatePillText = "Pembaruan Tersedia";
+
+    public AppUpdateCheckResult? LatestUpdateInfo { get; private set; }
+
     public event EventHandler<string>? ToastMessageRaised;
 
     public MainViewModel(DispatcherQueue dispatcher, SystemTrayService trayService)
@@ -210,6 +225,7 @@ public sealed partial class MainViewModel : ObservableObject
         StagingService = new StagingAndCleanupService(Database);
         ThumbnailService = new ThumbnailExtractorService();
         HoverPreview = new HoverPreviewService();
+        UpdateService = new AppUpdateService();
     }
 
     public bool HasActiveTransfers => RunningAndQueuedJobs.Any(j =>
@@ -218,6 +234,36 @@ public sealed partial class MainViewModel : ObservableObject
     public List<UnifiedFootageItem> GetVisibleFlatItems()
     {
         return TimelineGroups.SelectMany(g => g.Items).ToList();
+    }
+
+    public async Task<AppUpdateCheckResult> CheckForAppUpdatesAsync(bool isManualUserCheck)
+    {
+        var checkResult = await Task.Run(() => UpdateService.CheckForUpdatesAsync()).ConfigureAwait(false);
+
+        RunOnUi(() =>
+        {
+            if (checkResult.IsUpdateAvailable)
+            {
+                LatestUpdateInfo = checkResult;
+                UpdatePillText = $"Pembaruan v{checkResult.LatestVersion}";
+                IsUpdateAvailable = true;
+
+                if (isManualUserCheck)
+                {
+                    _ = App.MainAppWindow?.ShowAppUpdateDialogAsync(checkResult);
+                }
+                else
+                {
+                    RaiseToast($"Versi baru SkyVault v{checkResult.LatestVersion} tersedia! Klik tombol Pembaruan di kanan atas untuk memasang otomatis.");
+                }
+            }
+            else if (isManualUserCheck)
+            {
+                RaiseToast(checkResult.StatusMessage);
+            }
+        });
+
+        return checkResult;
     }
 
     [RelayCommand]
@@ -298,6 +344,15 @@ public sealed partial class MainViewModel : ObservableObject
 
             // Heal fallback account email/quota in background without blocking scan
             _ = Task.Run(() => HealAccountsMetadataInBackgroundAsync(accounts));
+
+            if (loadedSettings.AutoCheckUpdates)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(2500).ConfigureAwait(false);
+                    await CheckForAppUpdatesAsync(isManualUserCheck: false).ConfigureAwait(false);
+                });
+            }
 
             await ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
 

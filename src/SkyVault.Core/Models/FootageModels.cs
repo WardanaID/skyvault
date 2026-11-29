@@ -598,4 +598,5 @@ public sealed class AppSettingsModel
     public bool VerifyLiveBeforeDelete { get; set; } = true;
     public string DefaultSessionLabel { get; set; } = string.Empty;
     public CloudStreamQuality CloudStreamQuality { get; set; } = CloudStreamQuality.Auto;
+    public bool AutoCheckUpdates { get; set; } = true;
 }
