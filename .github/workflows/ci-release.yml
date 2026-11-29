@@ -18,7 +18,7 @@ env:
 
 jobs:
   build-test-package:
-    name: Build, Test & Package (Windows x64)
+    name: Build, Test, Installer & Portable (Windows x64)
     runs-on: windows-latest
 
     steps:
@@ -29,6 +29,18 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
+
+      - name: Determine Release Version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -match "^refs/tags/v(\d+\.\d+\.\d+)") {
+            $version = $Matches[1]
+          } else {
+            $version = "1.0.${{ github.run_number }}"
+          }
+          Write-Output "Resolved version: $version"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Restore Dependencies
         run: dotnet restore SkyVault.sln -r win-x64
@@ -50,24 +62,47 @@ jobs:
           Copy-Item $exe.FullName -Destination "$toolsDir/rclone.exe" -Force
 
       - name: Publish SkyVault WinUI 3 Native App (Self-Contained x64)
-        run: dotnet publish src/SkyVault.App/SkyVault.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o publish/SkyVault-win-x64
+        run: dotnet publish src/SkyVault.App/SkyVault.App.csproj -c Release -r win-x64 -p:Platform=x64 -p:Version=${{ steps.ver.outputs.version }} --self-contained true -o publish/SkyVault-win-x64
 
-      - name: Create Portable Release Archive
+      - name: Create Portable Release Archive (.zip)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Compress-Archive -Path "publish/SkyVault-win-x64/*" -DestinationPath "artifacts/SkyVault-win-x64-portable.zip" -Force
 
-      - name: Upload Build Artifact
+      - name: Build Windows Installer (SkyVault-Setup-win-x64.exe via Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" "installer/SkyVault.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows Installer Artifact (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyVault-Setup-win-x64
+          path: artifacts/SkyVault-Setup-win-x64.exe
+          retention-days: 30
+
+      - name: Upload Portable Archive Artifact (.zip)
         uses: actions/upload-artifact@v4
         with:
           name: SkyVault-win-x64-portable
           path: artifacts/SkyVault-win-x64-portable.zip
           retention-days: 30
 
-      - name: Publish GitHub Release on Version Tag
+      - name: Publish GitHub Release (Installer .exe + Portable .zip) on Version Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/SkyVault-win-x64-portable.zip
+          files: |
+            artifacts/SkyVault-Setup-win-x64.exe
+            artifacts/SkyVault-win-x64-portable.zip
           generate_release_notes: true

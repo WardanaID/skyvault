@@ -30,11 +30,17 @@ dotnet test tests/SkyVault.Tests/SkyVault.Tests.csproj -c Release
 
 # 3. Publish paket mandiri (self-contained win-x64)
 dotnet publish src/SkyVault.App/SkyVault.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o publish/SkyVault-win-x64
+
+# 4. (Opsional) Bangun Installer Satu File SkyVault-Setup-win-x64.exe dengan Inno Setup 6
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.0.0 installer/SkyVault.iss
 ```
 
-## CI/CD Otomatis (GitHub Actions)
+## CI/CD Otomatis & Paket Rilis (GitHub Actions)
 
 Setiap *push* ke branch `main`, *pull request*, atau eksekusi manual (*Run workflow*) pada `.github/workflows/ci-release.yml` akan otomatis:
 1. Menjalankan seluruh pengujian `SkyVault.Tests`.
 2. Mengunduh binary resmi `rclone` Windows x64 dan mem-*publish* aplikasi native WinUI 3 `win-x64` secara *self-contained*.
-3. Mengunggah arsip `SkyVault-win-x64-portable.zip` ke *Workflow Artifacts* (serta menerbitkan *GitHub Release* otomatis pada setiap *tag* versi `v*`).
+3. Menghasilkan **dua format distribusi sekaligus**:
+   - **`SkyVault-Setup-win-x64.exe`** — Installer Windows satu berkas `.exe` (Inno Setup 6, mendukung instalasi tanpa UAC per-pengguna maupun semua pengguna, pintasan *Start Menu* & *Desktop*, opsi jalan otomatis saat Windows menyala, dan *Uninstaller* resmi).
+   - **`SkyVault-win-x64-portable.zip`** — Paket *portable* tanpa instalasi (ekstrak dan jalankan langsung).
+4. Menerbitkan *GitHub Release* otomatis berisi kedua berkas di atas setiap kali *tag* versi seperti `v1.0.0` di-*push* (`git tag v1.0.0 && git push origin v1.0.0`).
