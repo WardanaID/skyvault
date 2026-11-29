@@ -35,6 +35,11 @@ public sealed partial class MainWindow : Window
         }
 
         AppWindow.Resize(new SizeInt32(1420, 880));
+        string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "SkyVault.ico");
+        if (File.Exists(icoPath))
+        {
+            try { AppWindow.SetIcon(icoPath); } catch { }
+        }
         AppWindow.Closing += OnAppWindowClosing;
 
         ViewModel.ToastMessageRaised += (_, msg) => ShowToast(msg);
