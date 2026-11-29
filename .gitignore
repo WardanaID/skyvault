@@ -1,0 +1,17 @@
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+TestResults/
+publish/
+artifacts/
+*.db
+*.db-shm
+*.db-wal
+*.log
+credentials.json
+client_secret*.json
+oauth_client.bin
+src/SkyVault.App/Tools/rclone.exe
