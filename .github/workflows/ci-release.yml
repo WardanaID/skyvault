@@ -1,0 +1,73 @@
+name: SkyVault CI & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-test-package:
+    name: Build, Test & Package (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore Dependencies
+        run: dotnet restore SkyVault.sln -r win-x64
+
+      - name: Build Core & Unit Tests
+        run: dotnet build tests/SkyVault.Tests/SkyVault.Tests.csproj -c Release
+
+      - name: Execute Automated Unit Tests
+        run: dotnet test tests/SkyVault.Tests/SkyVault.Tests.csproj -c Release --no-build --logger "trx;LogFileName=test-results.trx" --verbosity normal
+
+      - name: Bundle Official Rclone Engine (Windows x64)
+        shell: pwsh
+        run: |
+          $toolsDir = "src/SkyVault.App/Tools"
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          Invoke-WebRequest -Uri "https://downloads.rclone.org/rclone-current-windows-amd64.zip" -OutFile "$env:RUNNER_TEMP/rclone.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP/rclone.zip" -DestinationPath "$env:RUNNER_TEMP/rclone_ext" -Force
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/rclone_ext" -Recurse -Filter "rclone.exe" | Select-Object -First 1
+          Copy-Item $exe.FullName -Destination "$toolsDir/rclone.exe" -Force
+
+      - name: Publish SkyVault WinUI 3 Native App (Self-Contained x64)
+        run: dotnet publish src/SkyVault.App/SkyVault.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o publish/SkyVault-win-x64
+
+      - name: Create Portable Release Archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Compress-Archive -Path "publish/SkyVault-win-x64/*" -DestinationPath "artifacts/SkyVault-win-x64-portable.zip" -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyVault-win-x64-portable
+          path: artifacts/SkyVault-win-x64-portable.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release on Version Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/SkyVault-win-x64-portable.zip
+          generate_release_notes: true
