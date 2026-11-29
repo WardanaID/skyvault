@@ -1,0 +1,235 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Google.Apis.Auth.OAuth2;
+using Google.Apis.Drive.v3;
+using Google.Apis.Services;
+using Google.Apis.Util.Store;
+using SkyVault.Core.Data;
+using SkyVault.Core.Models;
+
+namespace SkyVault.Core.Services;
+
+public sealed class GoogleAuthService
+{
+    private static readonly string[] Scopes = [DriveService.Scope.Drive];
+    private readonly SkyVaultDatabase _database;
+    private readonly string _appDataRoot;
+    private readonly string _encryptedCredentialsPath;
+    private readonly string _tokensBaseFolder;
+
+    public GoogleAuthService(SkyVaultDatabase database, string? customAppDataRoot = null)
+    {
+        _database = database;
+        _appDataRoot = customAppDataRoot ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SkyVault");
+        Directory.CreateDirectory(_appDataRoot);
+
+        _encryptedCredentialsPath = Path.Combine(_appDataRoot, "oauth_client.dpapi");
+        _tokensBaseFolder = Path.Combine(_appDataRoot, "Tokens");
+        Directory.CreateDirectory(_tokensBaseFolder);
+    }
+
+    public bool HasConfiguredCredentials() => File.Exists(_encryptedCredentialsPath);
+
+    public async Task ImportCredentialsJsonAsync(string sourceJsonFilePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sourceJsonFilePath) || !File.Exists(sourceJsonFilePath))
+        {
+            throw new FileNotFoundException("File credentials.json tidak ditemukan.", sourceJsonFilePath);
+        }
+
+        string rawJson = await File.ReadAllTextAsync(sourceJsonFilePath, cancellationToken);
+        await SaveCredentialsJsonContentAsync(rawJson);
+    }
+
+    public Task SaveCredentialsJsonContentAsync(string rawJson)
+    {
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(rawJson));
+        var secrets = GoogleClientSecrets.FromStream(ms).Secrets;
+        if (string.IsNullOrWhiteSpace(secrets?.ClientId) || string.IsNullOrWhiteSpace(secrets.ClientSecret))
+        {
+            throw new InvalidOperationException("Format credentials.json tidak valid: ClientId atau ClientSecret kosong.");
+        }
+
+        byte[] plainBytes = Encoding.UTF8.GetBytes(rawJson);
+        byte[] storedBytes = ProtectBytes(plainBytes);
+        File.WriteAllBytes(_encryptedCredentialsPath, storedBytes);
+        return Task.CompletedTask;
+    }
+
+    public ClientSecrets LoadClientSecrets()
+    {
+        if (!File.Exists(_encryptedCredentialsPath))
+        {
+            throw new InvalidOperationException("Kredensial OAuth belum dikonfigurasi. Jalankan Wizard Setup Kredensial terlebih dahulu.");
+        }
+
+        byte[] encrypted = File.ReadAllBytes(_encryptedCredentialsPath);
+        byte[] plain = UnprotectBytes(encrypted);
+        using var ms = new MemoryStream(plain);
+        return GoogleClientSecrets.FromStream(ms).Secrets;
+    }
+
+    public async Task<GoogleAccountProfile> ConnectNewAccountAsync(
+        string defaultRootFolderName = "SkyVault Drone Footage",
+        CancellationToken cancellationToken = default)
+    {
+        var secrets = LoadClientSecrets();
+        string tempSlotId = $"slot_{Guid.NewGuid():N}";
+        string slotTokenDir = Path.Combine(_tokensBaseFolder, tempSlotId);
+
+        var credential = await GoogleWebAuthorizationBroker.AuthorizeAsync(
+            secrets,
+            Scopes,
+            "user",
+            cancellationToken,
+            new FileDataStore(slotTokenDir, true));
+
+        using var driveService = new DriveService(new BaseClientService.Initializer
+        {
+            HttpClientInitializer = credential,
+            ApplicationName = "SkyVault"
+        });
+
+        var aboutReq = driveService.About.Get();
+        aboutReq.Fields = "user(permissionId, emailAddress, displayName), storageQuota(limit, usage)";
+        var about = await aboutReq.ExecuteAsync(cancellationToken);
+
+        string emailAddr = about.User?.EmailAddress ?? tempSlotId;
+        string accountIdResolved = !string.IsNullOrWhiteSpace(about.User?.PermissionId)
+            ? about.User.PermissionId
+            : emailAddr;
+
+        string finalTokenDir = Path.Combine(_tokensBaseFolder, SanitizeFileName(accountIdResolved));
+        if (!string.Equals(slotTokenDir, finalTokenDir, StringComparison.OrdinalIgnoreCase))
+        {
+            if (Directory.Exists(finalTokenDir))
+            {
+                Directory.Delete(finalTokenDir, true);
+            }
+            Directory.Move(slotTokenDir, finalTokenDir);
+        }
+
+        var existingAccounts = await _database.GetAccountsAsync().ConfigureAwait(false);
+        var existing = existingAccounts.FirstOrDefault(a =>
+            string.Equals(a.AccountId, accountIdResolved, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a.AccountId, $"sv_{accountIdResolved}", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(emailAddr) && string.Equals(a.Email, emailAddr, StringComparison.OrdinalIgnoreCase)));
+
+        string rootFolderId = existing?.RootFolderId ?? string.Empty;
+        if (rootFolderId.StartsWith("sv_", StringComparison.OrdinalIgnoreCase))
+        {
+            rootFolderId = string.Empty;
+        }
+        string rootFolderName = existing?.RootFolderName ?? defaultRootFolderName;
+
+        if (string.IsNullOrWhiteSpace(rootFolderId))
+        {
+            rootFolderId = await EnsureRootFolderAsync(driveService, rootFolderName, cancellationToken).ConfigureAwait(false);
+        }
+
+        var profile = new GoogleAccountProfile
+        {
+            AccountId = accountIdResolved,
+            Email = emailAddr,
+            DisplayName = about.User?.DisplayName ?? emailAddr,
+            AuthProvider = "CustomOAuth",
+            QuotaUsedBytes = about.StorageQuota?.Usage ?? 0,
+            QuotaTotalBytes = about.StorageQuota?.Limit ?? 0,
+            RootFolderId = rootFolderId,
+            RootFolderName = rootFolderName,
+            IndexedClipCount = existing?.IndexedClipCount ?? 0,
+            LastSyncedUtc = existing?.LastSyncedUtc,
+            // Automatically activate the newly connected/upgraded CustomOAuth account so high-speed dedicated quota is used immediately!
+            IsActiveUploadTarget = true
+        };
+
+        await _database.MergeAndUpsertAccountAsync(existing?.AccountId, profile).ConfigureAwait(false);
+        AppDiagnosticsLogger.LogInfo(
+            "Auth",
+            $"Akun OAuth Kustom terhubung: {profile.Email} (MergedFrom={existing?.AccountId ?? "none"}, RootFolderId={rootFolderId})");
+        return profile;
+    }
+
+    public async Task<(DriveService Service, UserCredential Credential)> CreateDriveClientAsync(
+        string accountId,
+        CancellationToken cancellationToken = default)
+    {
+        var secrets = LoadClientSecrets();
+        string tokenDir = Path.Combine(_tokensBaseFolder, SanitizeFileName(accountId));
+
+        var credential = await GoogleWebAuthorizationBroker.AuthorizeAsync(
+            secrets,
+            Scopes,
+            "user",
+            cancellationToken,
+            new FileDataStore(tokenDir, true));
+
+        var service = new DriveService(new BaseClientService.Initializer
+        {
+            HttpClientInitializer = credential,
+            ApplicationName = "SkyVault"
+        });
+
+        return (service, credential);
+    }
+
+    public static async Task<string> EnsureRootFolderAsync(
+        DriveService driveService,
+        string folderName,
+        CancellationToken cancellationToken = default)
+    {
+        string escaped = folderName.Replace("'", "\\'");
+        var listReq = driveService.Files.List();
+        listReq.Q = $"mimeType = 'application/vnd.google-apps.folder' and name = '{escaped}' and 'root' in parents and trashed = false";
+        listReq.Fields = "files(id, name)";
+        listReq.PageSize = 5;
+        var found = await listReq.ExecuteAsync(cancellationToken);
+
+        if (found.Files is { Count: > 0 })
+        {
+            return found.Files[0].Id;
+        }
+
+        var folderMeta = new Google.Apis.Drive.v3.Data.File
+        {
+            Name = folderName,
+            MimeType = "application/vnd.google-apps.folder",
+            Parents = ["root"]
+        };
+
+        var createReq = driveService.Files.Create(folderMeta);
+        createReq.Fields = "id, name";
+        var created = await createReq.ExecuteAsync(cancellationToken);
+        return created.Id;
+    }
+
+    private static byte[] ProtectBytes(byte[] plain)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+        }
+        return plain;
+    }
+
+    private static byte[] UnprotectBytes(byte[] encrypted)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
+        }
+        return encrypted;
+    }
+
+    private static string SanitizeFileName(string raw)
+    {
+        foreach (var ch in Path.GetInvalidFileNameChars())
+        {
+            raw = raw.Replace(ch, '_');
+        }
+        return raw;
+    }
+}
