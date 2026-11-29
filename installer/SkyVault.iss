@@ -9,7 +9,7 @@
 #endif
 
 #ifndef MyAppPublisher
-  #define MyAppPublisher "WardanaID"
+  #define MyAppPublisher "Wardana Dev Apps"
 #endif
 
 #ifndef MyAppURL
@@ -57,6 +57,8 @@ CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoProductName={#MyAppName}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoCopyright=Copyright (C) 2026 {#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Windows x64 Setup
 
 [Languages]
