@@ -1,0 +1,245 @@
+<Page
+    x:Class="SkyVault.App.Views.DriveExplorerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    xmlns:models="using:SkyVault.Core.Models">
+
+    <Grid Padding="24,16,24,24" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header + Account Selector + Quick Jump -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="260" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="240" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0"
+                       Text="Manajer File Drive"
+                       FontSize="22"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center"
+                       Margin="0,0,8,0" />
+
+            <ComboBox x:Name="ExplorerAccountCombo"
+                      Grid.Column="1"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Center"
+                      PlaceholderText="Pilih Akun Google Drive"
+                      SelectionChanged="OnAccountComboChanged" />
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Click="OnGoMyDriveRootClicked" Style="{StaticResource VaultSubtleButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ic:VaultIcon Symbol="Cloud" FontSize="13" />
+                        <TextBlock Text="My Drive" />
+                    </StackPanel>
+                </Button>
+                <Button Click="OnGoDroneRootClicked" Style="{StaticResource VaultSubtleButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ic:VaultIcon Symbol="Folder" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
+                        <TextBlock Text="Folder Utama Drone" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <TextBox x:Name="LocalFilterBox"
+                     Grid.Column="4"
+                     VerticalAlignment="Center"
+                     PlaceholderText="Filter nama di folder ini..."
+                     TextChanged="OnFilterTextChanged" />
+        </Grid>
+
+        <!-- Row 1: Path Navigation Bar + File Management Command Toolbar -->
+        <Border Grid.Row="1" Style="{StaticResource VaultCardBorderStyle}" Padding="14,10">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="UpFolderBtn" Click="OnUpFolderClicked" Padding="9,7" ToolTipService.ToolTip="Naik Satu Folder">
+                        <ic:VaultIcon Symbol="ArrowUp" FontSize="14" />
+                    </Button>
+                    <Button Click="OnRefreshClicked" Padding="9,7" ToolTipService.ToolTip="Muat Ulang Folder">
+                        <ic:VaultIcon Symbol="ArrowClockwise" FontSize="14" />
+                    </Button>
+                </StackPanel>
+
+                <!-- Current Path Display -->
+                <Border Grid.Column="1"
+                        Padding="12,6"
+                        CornerRadius="7"
+                        Background="#33000000"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ic:VaultIcon Symbol="Folder" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
+                        <TextBlock x:Name="CurrentPathText"
+                                   Text="My Drive /"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Management Actions -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                    <Button Click="OnNewFolderClicked" Style="{StaticResource VaultSubtleButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <ic:VaultIcon Symbol="FolderAdd" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
+                            <TextBlock Text="Folder Baru" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Click="OnUploadFileHereClicked" Style="{StaticResource VaultPrimaryButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" />
+                            <TextBlock Text="Upload File" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="DownloadBtn" Click="OnDownloadSelectedClicked" Style="{StaticResource VaultSubtleButtonStyle}" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <ic:VaultIcon Symbol="ArrowDownload" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                            <TextBlock Text="Unduh ke PC" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="RenameBtn" Click="OnRenameSelectedClicked" Style="{StaticResource VaultSubtleButtonStyle}" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <ic:VaultIcon Symbol="Edit" FontSize="13" />
+                            <TextBlock Text="Ganti Nama" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="DeleteBtn" Click="OnDeleteSelectedClicked" Style="{StaticResource VaultSubtleButtonStyle}" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <ic:VaultIcon Symbol="Delete" FontSize="13" Foreground="{ThemeResource VaultDangerBrush}" />
+                            <TextBlock Text="Hapus" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="OpenWebBtn" Click="OnOpenWebClicked" Padding="9,7" IsEnabled="False" ToolTipService.ToolTip="Buka di Browser Google Drive">
+                        <ic:VaultIcon Symbol="Open" FontSize="13" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Live Operation Progress Bar -->
+        <Border x:Name="ExplorerBusyBar"
+                Grid.Row="2"
+                Padding="12,8"
+                CornerRadius="8"
+                Background="{ThemeResource VaultBannerBrush}"
+                BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                BorderThickness="1"
+                Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ProgressRing IsActive="True" Width="16" Height="16" />
+                <TextBlock x:Name="ExplorerBusyText" VerticalAlignment="Center" FontSize="12" />
+            </StackPanel>
+        </Border>
+
+        <!-- Row 3: Table Column Header -->
+        <Grid Grid.Row="3" Padding="18,6,18,2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="36" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="120" />
+                <ColumnDefinition Width="165" />
+                <ColumnDefinition Width="145" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="1" Text="NAMA FILE / FOLDER (Klik ganda folder untuk membuka)" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="2" Text="UKURAN" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="3" Text="TERAKHIR DIUBAH" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="4" Text="MD5 CHECKSUM" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+        </Grid>
+
+        <!-- Row 4: Explorer File & Folder List + Empty State -->
+        <Border Grid.Row="4" Style="{StaticResource VaultCardBorderStyle}" Padding="6">
+            <Grid>
+                <StackPanel x:Name="NoAccountPanel"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="12"
+                            Visibility="Collapsed">
+                    <ic:VaultIcon Symbol="Cloud" FontSize="34" Foreground="{ThemeResource VaultAccentBrush}" />
+                    <TextBlock Text="Belum ada akun Google Drive tertaut" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
+                    <Button Style="{StaticResource VaultPrimaryButtonStyle}" HorizontalAlignment="Center" Click="OnGoAccountsClicked">
+                        <TextBlock Text="Hubungkan Akun Google Drive" />
+                    </Button>
+                </StackPanel>
+
+                <TextBlock x:Name="EmptyFolderText"
+                           Text="Folder ini masih kosong."
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                           Visibility="Collapsed" />
+
+                <ListView x:Name="FilesListView"
+                          SelectionMode="Single"
+                          SelectionChanged="OnListSelectionChanged"
+                          DoubleTapped="OnListDoubleTapped">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:DriveExplorerItem">
+                            <Grid Padding="8,8" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="165" />
+                                    <ColumnDefinition Width="145" />
+                                </Grid.ColumnDefinitions>
+
+                                <ic:VaultIcon Grid.Column="0"
+                                              Symbol="{x:Bind Self, Converter={StaticResource DriveEntryToSymbol}}"
+                                              FontSize="16"
+                                              Foreground="{ThemeResource VaultAccentBrush}" />
+
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind Name}"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+
+                                <TextBlock Grid.Column="2"
+                                           Text="{x:Bind FormattedSize}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+
+                                <TextBlock Grid.Column="3"
+                                           Text="{x:Bind FormattedDate}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+
+                                <TextBlock Grid.Column="4"
+                                           Text="{x:Bind ShortMd5}"
+                                           FontSize="11"
+                                           FontFamily="Consolas"
+                                           VerticalAlignment="Center"
+                                           ToolTipService.ToolTip="{x:Bind Md5Checksum}"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

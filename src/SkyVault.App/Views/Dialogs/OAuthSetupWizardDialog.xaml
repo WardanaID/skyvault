@@ -1,0 +1,75 @@
+<ContentDialog
+    x:Class="SkyVault.App.Views.Dialogs.OAuthSetupWizardDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    Title="Setup Kredensial OAuth Kustom (Opsional)"
+    PrimaryButtonText="Hubungkan via OAuth Kustom"
+    CloseButtonText="Tutup"
+    DefaultButton="Primary"
+    PrimaryButtonClick="OnPrimaryButtonClick">
+
+    <StackPanel Spacing="14" Width="500">
+        <Border Padding="12,10" CornerRadius="8" Background="{ThemeResource VaultBannerBrush}" BorderBrush="{ThemeResource VaultBannerBorderBrush}" BorderThickness="1">
+            <TextBlock FontSize="12" TextWrapping="Wrap">
+                Tips: Jika tidak ingin mengatur Google Cloud Console secara manual, tutup dialog ini lalu klik tombol biru "Hubungkan Google Drive (1-Klik)" di halaman Akun.
+            </TextBlock>
+        </Border>
+
+        <StackPanel Spacing="6">
+            <TextBlock Text="Syarat Kredensial OAuth Kustom (Google Cloud Console):" FontWeight="SemiBold" FontSize="13" />
+            <TextBlock FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap">
+                1. Aktifkan Google Drive API pada project Google Cloud kamu.
+            </TextBlock>
+            <TextBlock FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap">
+                2. Tambahkan alamat email Google kamu di OAuth Consent Screen -> Test Users.
+            </TextBlock>
+            <TextBlock FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap">
+                3. Buat OAuth Client ID bertipe Desktop App, lalu pilih file credentials.json di bawah.
+            </TextBlock>
+        </StackPanel>
+
+        <Border Padding="18"
+                CornerRadius="10"
+                AllowDrop="True"
+                DragOver="OnDropZoneDragOver"
+                Drop="OnDropZoneDrop"
+                Background="{ThemeResource VaultElevatedCardBrush}"
+                BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                BorderThickness="1">
+            <StackPanel HorizontalAlignment="Center" Spacing="10">
+                <ic:VaultIcon Symbol="DocumentArrowUp" FontSize="26" Foreground="{ThemeResource VaultAccentBrush}" />
+                <TextBlock x:Name="StatusFileText"
+                           Text="Tarik &amp; lepas file credentials.json ke sini"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center" />
+                <Button HorizontalAlignment="Center" Click="OnBrowseJsonClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <ic:VaultIcon Symbol="Folder" FontSize="14" />
+                        <TextBlock Text="Pilih File credentials.json..." />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <ic:VaultIcon Symbol="ShieldCheckmark" FontSize="14" Foreground="{ThemeResource VaultEmeraldBrush}" />
+            <TextBlock Text="Terenkripsi lokal dengan Windows DPAPI khusus akun Windows kamu."
+                       FontSize="12"
+                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+        </StackPanel>
+
+        <TextBlock x:Name="ErrorText"
+                   Foreground="{ThemeResource VaultDangerBrush}"
+                   FontSize="12"
+                   TextWrapping="Wrap"
+                   Visibility="Collapsed" />
+
+        <HyperlinkButton x:Name="EnableApiLinkBtn"
+                         Content="Klik di sini untuk Mengaktifkan Google Drive API pada Project kamu"
+                         Visibility="Collapsed"
+                         Padding="0,2" />
+    </StackPanel>
+</ContentDialog>

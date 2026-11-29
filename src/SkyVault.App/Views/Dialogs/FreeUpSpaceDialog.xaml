@@ -1,0 +1,50 @@
+<ContentDialog
+    x:Class="SkyVault.App.Views.Dialogs.FreeUpSpaceDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    Title="Kosongkan Ruang Kartu Memori"
+    PrimaryButtonText="Hapus File yang Sudah Aman"
+    CloseButtonText="Batal"
+    DefaultButton="Close"
+    PrimaryButtonClick="OnConfirmDeleteClicked">
+
+    <StackPanel Spacing="14" Width="480">
+        <!-- Checksum Guard Notice -->
+        <Border Padding="12" CornerRadius="8" Background="#2210B981" BorderBrush="{ThemeResource VaultEmeraldBrush}" BorderThickness="1">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ic:VaultIcon Symbol="ShieldCheckmark" FontSize="20" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                <TextBlock Text="Hanya file dengan kecocokan 100% Ukuran Byte + MD5 Checksum di Google Drive yang dapat dihapus dari kartu memori."
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Width="405" />
+            </StackPanel>
+        </Border>
+
+        <!-- Breakdown -->
+        <Border Padding="14" CornerRadius="8" Background="{ThemeResource VaultElevatedCardBrush}">
+            <StackPanel Spacing="6">
+                <TextBlock x:Name="TotalReclaimHeaderText" FontWeight="Bold" FontSize="14" />
+                <TextBlock x:Name="BreakdownLinesText" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <!-- Active Lock Guard -->
+        <Border Padding="12" CornerRadius="8" Background="#22F59E0B" BorderBrush="{ThemeResource VaultAmberBrush}" BorderThickness="1">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ic:VaultIcon Symbol="LockClosed" FontSize="18" Foreground="{ThemeResource VaultAmberBrush}" />
+                <TextBlock x:Name="LockedFilesNoticeText"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Width="405" />
+            </StackPanel>
+        </Border>
+
+        <CheckBox x:Name="VerifyLiveServerCheck"
+                  Content="Verifikasi langsung ke server Google Drive (pastikan file tidak berada di Trash)"
+                  IsChecked="True" />
+
+        <ProgressBar x:Name="DeleteProgressBar" Visibility="Collapsed" IsIndeterminate="False" Maximum="100" />
+        <TextBlock x:Name="DeleteStatusText" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" Visibility="Collapsed" />
+    </StackPanel>
+</ContentDialog>
