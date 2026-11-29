@@ -1,0 +1,601 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace SkyVault.Core.Models;
+
+public enum FootageMediaType
+{
+    Video,
+    Photo,
+    RawPhoto
+}
+
+public enum FootageSyncStatus
+{
+    LocalOnly,
+    Staging,
+    Queued,
+    Uploading,
+    Paused,
+    SyncedBoth,
+    CloudOnly,
+    Error
+}
+
+public enum TimelineFilterMode
+{
+    All,
+    PendingUpload,
+    SyncedCloud,
+    OnSdCard
+}
+
+public enum MediaFilterMode
+{
+    AllMedia,
+    VideosOnly,
+    PhotosAndRawOnly
+}
+
+public partial class UnifiedFootageItem : ObservableObject
+{
+    public string UniqueKey { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string BaseName { get; set; } = string.Empty;
+    public FootageMediaType MediaType { get; set; }
+    public long SizeBytes { get; set; }
+    public DateTime CaptureTimeLocal { get; set; }
+    public string Md5Checksum { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLocalSource))]
+    [NotifyPropertyChangedFor(nameof(EffectivePlayablePath))]
+    [NotifyPropertyChangedFor(nameof(CanFreeUpSpace))]
+    private string? _localFilePath;
+
+    [ObservableProperty]
+    private string? _localDriveRoot;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSrt))]
+    private string? _localSrtPath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProxy))]
+    [NotifyPropertyChangedFor(nameof(EffectivePlayablePath))]
+    private string? _localProxyPath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectivePlayablePath))]
+    private string? _stagingFilePath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCloudCopy))]
+    [NotifyPropertyChangedFor(nameof(CanFreeUpSpace))]
+    private string? _cloudFileId;
+
+    [ObservableProperty]
+    private string? _cloudAccountId;
+
+    [ObservableProperty]
+    private string? _cloudAccountEmail;
+
+    [ObservableProperty]
+    private string? _cloudFolderPath;
+
+    [ObservableProperty]
+    private string? _cloudWebViewLink;
+
+    [ObservableProperty]
+    private string? _cloudMd5Checksum;
+
+    [ObservableProperty]
+    private bool _cloudHasCompanionSrt;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveThumbnailPath))]
+    private string? _thumbnailPath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveThumbnailPath))]
+    private string? _activeHoverFramePath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHoverScrubActive))]
+    private double _hoverScrubPercent;
+
+    public string? EffectiveThumbnailPath => !string.IsNullOrWhiteSpace(ActiveHoverFramePath)
+        ? ActiveHoverFramePath
+        : ThumbnailPath;
+
+    public bool IsHoverScrubActive => HoverScrubPercent > 0.1;
+
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public long DurationMs { get; set; }
+    public double FrameRate { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPendingUpload))]
+    [NotifyPropertyChangedFor(nameof(IsActivelyTransferring))]
+    [NotifyPropertyChangedFor(nameof(IsSyncedSafe))]
+    [NotifyPropertyChangedFor(nameof(CanFreeUpSpace))]
+    private FootageSyncStatus _syncStatus;
+
+    [ObservableProperty]
+    private double _uploadProgressPercent;
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    [ObservableProperty]
+    private string? _sessionLabel;
+
+    [ObservableProperty]
+    private string? _statusMessage;
+
+    public bool IsRemovableSource { get; set; }
+
+    public bool HasLocalSource => !string.IsNullOrWhiteSpace(LocalFilePath) || !string.IsNullOrWhiteSpace(StagingFilePath);
+    public bool HasCloudCopy => !string.IsNullOrWhiteSpace(CloudFileId);
+    public bool HasSrt => !string.IsNullOrWhiteSpace(LocalSrtPath) || CloudHasCompanionSrt;
+    public bool HasProxy => !string.IsNullOrWhiteSpace(LocalProxyPath);
+    public bool IsVideo => MediaType == FootageMediaType.Video;
+    public bool IsRaw => MediaType == FootageMediaType.RawPhoto;
+
+    public bool IsPendingUpload => SyncStatus is FootageSyncStatus.LocalOnly or FootageSyncStatus.Error or FootageSyncStatus.Paused;
+    public bool IsActivelyTransferring => SyncStatus is FootageSyncStatus.Staging or FootageSyncStatus.Queued or FootageSyncStatus.Uploading;
+    public bool IsSyncedSafe => SyncStatus is FootageSyncStatus.SyncedBoth or FootageSyncStatus.CloudOnly;
+
+    public bool CanFreeUpSpace =>
+        SyncStatus == FootageSyncStatus.SyncedBoth &&
+        !string.IsNullOrWhiteSpace(LocalFilePath) &&
+        !string.IsNullOrWhiteSpace(Md5Checksum) &&
+        string.Equals(Md5Checksum, CloudMd5Checksum, StringComparison.OrdinalIgnoreCase);
+
+    public string? EffectivePlayablePath =>
+        !string.IsNullOrWhiteSpace(LocalProxyPath) && File.Exists(LocalProxyPath) ? LocalProxyPath :
+        !string.IsNullOrWhiteSpace(LocalFilePath) && File.Exists(LocalFilePath) ? LocalFilePath :
+        !string.IsNullOrWhiteSpace(StagingFilePath) && File.Exists(StagingFilePath) ? StagingFilePath :
+        null;
+
+    public string FormattedSize => FormatBytes(SizeBytes);
+
+    public string FormattedDuration
+    {
+        get
+        {
+            if (!IsVideo || DurationMs <= 0) return string.Empty;
+            var ts = TimeSpan.FromMilliseconds(DurationMs);
+            return ts.TotalHours >= 1
+                ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
+                : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
+        }
+    }
+
+    public string ResolutionBadge
+    {
+        get
+        {
+            if (Width >= 5120) return FrameRate > 0 ? $"5.1K{(int)Math.Round(FrameRate)}" : "5.1K";
+            if (Width >= 3840) return FrameRate > 0 ? $"4K{(int)Math.Round(FrameRate)}" : "4K";
+            if (Width >= 2560) return FrameRate > 0 ? $"2.7K{(int)Math.Round(FrameRate)}" : "2.7K";
+            if (Width >= 1920 && IsVideo) return FrameRate > 0 ? $"1080p{(int)Math.Round(FrameRate)}" : "1080p";
+            if (!IsVideo && Width > 0 && Height > 0)
+            {
+                var mp = Math.Round((Width * (double)Height) / 1_000_000.0);
+                return mp >= 1 ? $"{mp:0} MP" : $"{Width}x{Height}";
+            }
+            return MediaType switch
+            {
+                FootageMediaType.RawPhoto => "RAW DNG",
+                FootageMediaType.Photo => "JPG",
+                _ => Path.GetExtension(FileName).TrimStart('.').ToUpperInvariant()
+            };
+        }
+    }
+
+    public string SidecarBadgeText
+    {
+        get
+        {
+            var tags = new List<string>(3);
+            if (IsRaw) tags.Add("DNG");
+            if (HasSrt) tags.Add("SRT");
+            if (HasProxy)
+            {
+                var ext = Path.GetExtension(LocalProxyPath)?.TrimStart('.').ToUpperInvariant();
+                tags.Add(string.IsNullOrWhiteSpace(ext) ? "PROXY" : ext);
+            }
+            return string.Join(" + ", tags);
+        }
+    }
+
+    public bool HasSidecarBadge => IsRaw || HasSrt || HasProxy;
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        int unitIndex = 0;
+        while (value >= 1024 && unitIndex < units.Length - 1)
+        {
+            value /= 1024;
+            unitIndex++;
+        }
+        return unitIndex >= 3 ? $"{value:0.00} {units[unitIndex]}" : $"{value:0.#} {units[unitIndex]}";
+    }
+}
+
+public partial class DateTimelineGroup : ObservableObject
+{
+    public DateOnly Date { get; set; }
+    public string DateHeader { get; set; } = string.Empty;
+    public string SubHeader { get; set; } = string.Empty;
+    public ObservableCollection<UnifiedFootageItem> Items { get; } = [];
+
+    [ObservableProperty]
+    private bool _isGroupSelected;
+
+    [ObservableProperty]
+    private double _cardWidth = 256;
+
+    public int TotalCount => Items.Count;
+    public int PendingCount => Items.Count(i => i.IsPendingUpload);
+    public int SyncedCount => Items.Count(i => i.IsSyncedSafe);
+}
+
+public partial class GoogleAccountProfile : ObservableObject
+{
+    public string AccountId { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string AuthProvider { get; set; } = "Rclone"; // "Rclone" or "CustomOAuth"
+
+    public bool IsRcloneProvider => string.Equals(AuthProvider, "Rclone", StringComparison.OrdinalIgnoreCase);
+    public string ProviderBadgeText => IsRcloneProvider ? "1-Klik Terverifikasi" : "OAuth Kustom";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(QuotaPercent))]
+    [NotifyPropertyChangedFor(nameof(IsNearFull))]
+    [NotifyPropertyChangedFor(nameof(FormattedQuotaSummary))]
+    private long _quotaUsedBytes;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(QuotaPercent))]
+    [NotifyPropertyChangedFor(nameof(IsNearFull))]
+    [NotifyPropertyChangedFor(nameof(FormattedQuotaSummary))]
+    private long _quotaTotalBytes;
+
+    [ObservableProperty]
+    private string _rootFolderId = string.Empty;
+
+    [ObservableProperty]
+    private string _rootFolderName = "SkyVault Drone Footage";
+
+    public string? ChangePageToken { get; set; }
+
+    [ObservableProperty]
+    private DateTime? _lastSyncedUtc;
+
+    [ObservableProperty]
+    private int _indexedClipCount;
+
+    [ObservableProperty]
+    private bool _isActiveUploadTarget;
+
+    public double QuotaPercent => QuotaTotalBytes > 0
+        ? Math.Clamp((QuotaUsedBytes * 100.0) / QuotaTotalBytes, 0.0, 100.0)
+        : 0.0;
+
+    public bool IsNearFull => QuotaPercent >= 90.0;
+
+    public string FormattedQuotaSummary => QuotaTotalBytes > 0
+        ? $"{UnifiedFootageItem.FormatBytes(QuotaUsedBytes)} / {UnifiedFootageItem.FormatBytes(QuotaTotalBytes)} ({QuotaPercent:0}%)"
+        : UnifiedFootageItem.FormatBytes(QuotaUsedBytes);
+
+    public string Initials => !string.IsNullOrWhiteSpace(DisplayName)
+        ? DisplayName[..1].ToUpperInvariant()
+        : (!string.IsNullOrWhiteSpace(Email) ? Email[..1].ToUpperInvariant() : "G");
+}
+
+public sealed class CloudFileRecord
+{
+    public string DriveFileId { get; set; } = string.Empty;
+    public string AccountId { get; set; } = string.Empty;
+    public string AccountEmail { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string RelativeFolderPath { get; set; } = string.Empty;
+    public string MimeType { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string Md5Checksum { get; set; } = string.Empty;
+    public DateTime CaptureTimeUtc { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public long DurationMs { get; set; }
+    public double FrameRate { get; set; }
+    public string? ThumbnailCachePath { get; set; }
+    public string? WebViewLink { get; set; }
+    public bool HasCompanionSrt { get; set; }
+    public bool IsTrashed { get; set; }
+}
+
+public sealed class ScannedLocalFootage
+{
+    public string PrimaryFilePath { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string BaseName { get; set; } = string.Empty;
+    public string SourceRoot { get; set; } = string.Empty;
+    public string VolumeId { get; set; } = string.Empty;
+    public string RelativePath { get; set; } = string.Empty;
+    public bool IsRemovableDrive { get; set; }
+    public FootageMediaType MediaType { get; set; }
+    public long SizeBytes { get; set; }
+    public long LastWriteUtcTicks { get; set; }
+    public DateTime CaptureTimeLocal { get; set; }
+    public string Md5Checksum { get; set; } = string.Empty;
+    public string? CompanionSrtPath { get; set; }
+    public long CompanionSrtBytes { get; set; }
+    public string? CompanionProxyPath { get; set; }
+    public long CompanionProxyBytes { get; set; }
+    public string? CompanionThumbPath { get; set; }
+    public long CompanionThumbBytes { get; set; }
+}
+
+public partial class RemovableDriveSummary : ObservableObject
+{
+    public string DriveRoot { get; set; } = string.Empty;
+    public string VolumeLabel { get; set; } = string.Empty;
+    public string FileSystem { get; set; } = string.Empty;
+    public string VolumeSerial { get; set; } = string.Empty;
+    public long TotalBytes { get; set; }
+    public long UsedBytes { get; set; }
+    public long FreeBytes { get; set; }
+    public bool IsDroneCard { get; set; }
+
+    [ObservableProperty]
+    private int _totalClips;
+
+    [ObservableProperty]
+    private int _syncedClips;
+
+    [ObservableProperty]
+    private long _syncedBytes;
+
+    [ObservableProperty]
+    private int _pendingClips;
+
+    [ObservableProperty]
+    private long _pendingBytes;
+
+    public string DisplayTitle => string.IsNullOrWhiteSpace(VolumeLabel)
+        ? $"Removable Drive ({DriveRoot})"
+        : $"{VolumeLabel} ({DriveRoot})";
+
+    public double UsedPercent => TotalBytes > 0 ? Math.Clamp((UsedBytes * 100.0) / TotalBytes, 0, 100) : 0;
+    public string FormattedUsage => $"{UnifiedFootageItem.FormatBytes(UsedBytes)} / {UnifiedFootageItem.FormatBytes(TotalBytes)}";
+    public string FormattedPending => $"{PendingClips} ({UnifiedFootageItem.FormatBytes(PendingBytes)})";
+    public string FormattedSynced => $"{SyncedClips} ({UnifiedFootageItem.FormatBytes(SyncedBytes)})";
+}
+
+public partial class UploadJobRecord : ObservableObject
+{
+    public string JobId { get; set; } = Guid.NewGuid().ToString("N");
+    public string FileName { get; set; } = string.Empty;
+    public string SourcePath { get; set; } = string.Empty;
+    public string? CompanionSrtPath { get; set; }
+    public string? StagingPath { get; set; }
+    public bool UseStaging { get; set; }
+    public long SizeBytes { get; set; }
+    public string Md5Checksum { get; set; } = string.Empty;
+    public string TargetAccountId { get; set; } = string.Empty;
+    public string TargetAccountEmail { get; set; } = string.Empty;
+    public string SessionLabel { get; set; } = string.Empty;
+    public DateTime CaptureTimeLocal { get; set; }
+    public string? ResumableSessionUri { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProgressPercent))]
+    [NotifyPropertyChangedFor(nameof(FormattedProgress))]
+    [NotifyPropertyChangedFor(nameof(CurrentChunk))]
+    private long _bytesSent;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFailed))]
+    private FootageSyncStatus _status = FootageSyncStatus.Queued;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FormattedSpeed))]
+    private double _speedBytesPerSec;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasErrorMessage))]
+    private string? _errorMessage;
+
+    [ObservableProperty]
+    private string? _fullErrorDetails;
+
+    [ObservableProperty]
+    private string _stageText = string.Empty;
+
+    [ObservableProperty]
+    private string _etaLabel = string.Empty;
+
+    public bool IsFailed => Status == FootageSyncStatus.Error;
+    public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public double ProgressPercent => SizeBytes > 0 ? Math.Clamp((BytesSent * 100.0) / SizeBytes, 0.0, 100.0) : 0.0;
+    public int CurrentChunk => (int)(BytesSent / (64L * 1024 * 1024)) + (BytesSent > 0 ? 1 : 0);
+    public int TotalChunks => Math.Max(1, (int)Math.Ceiling(SizeBytes / (64.0 * 1024 * 1024)));
+    public bool HasSrt => !string.IsNullOrWhiteSpace(CompanionSrtPath);
+
+    public string FormattedProgress =>
+        $"{ProgressPercent:0.0}% ({UnifiedFootageItem.FormatBytes(BytesSent)} / {UnifiedFootageItem.FormatBytes(SizeBytes)})";
+
+    public string FormattedSpeed => SpeedBytesPerSec > 0.1
+        ? $"{UnifiedFootageItem.FormatBytes((long)SpeedBytesPerSec)}/s"
+        : "--";
+}
+
+public enum TransferStage
+{
+    Preparing,
+    HashingLocalMd5,
+    StagingToPc,
+    ConnectingDrive,
+    UploadingStream,
+    UploadingCompanionSrt,
+    VerifyingServerMd5,
+    Completed
+}
+
+public readonly record struct TransferProgressSnapshot(
+    TransferStage Stage,
+    long BytesSent,
+    long TotalBytes,
+    double SpeedBytesPerSec,
+    double? EtaSeconds,
+    double ElapsedSeconds,
+    int CurrentChunk,
+    int TotalChunks,
+    string DetailMessage = "");
+
+public readonly record struct CloudIndexSyncResult(
+    int IndexedClipCount,
+    long QuotaUsedBytes,
+    long QuotaTotalBytes,
+    string RootFolderId,
+    string ResolvedEmail,
+    string ResolvedDisplayName,
+    DateTime SyncedUtc);
+
+public sealed record UploadExecutionInput(
+    string JobId,
+    string FileName,
+    string SourcePath,
+    string? CompanionSrtPath,
+    string? StagingPath,
+    bool UseStaging,
+    long SizeBytes,
+    string Md5Checksum,
+    string TargetAccountId,
+    string TargetAccountEmail,
+    string TargetRootFolderId,
+    string TargetRootFolderName,
+    string AuthProvider,
+    string SessionLabel,
+    DateTime CaptureTimeLocal,
+    string? ResumableSessionUri);
+
+public sealed class TelemetryFrame
+{
+    public int Index { get; init; }
+    public TimeSpan StartTime { get; init; }
+    public TimeSpan EndTime { get; init; }
+    public double? Latitude { get; init; }
+    public double? Longitude { get; init; }
+    public double? RelativeAltitudeMeters { get; init; }
+    public double? AbsoluteAltitudeMeters { get; init; }
+    public double? DistanceMeters { get; init; }
+    public double? SpeedMps { get; init; }
+    public int? Iso { get; init; }
+    public string? Shutter { get; init; }
+    public double? FNumber { get; init; }
+    public double? Ev { get; init; }
+    public double? FocalLengthMm { get; init; }
+
+    public bool HasGps => Latitude.HasValue && Longitude.HasValue &&
+                          (Math.Abs(Latitude.Value) > 0.00001 || Math.Abs(Longitude.Value) > 0.00001);
+}
+
+public sealed class FreeUpSpaceCandidate
+{
+    public required UnifiedFootageItem Item { get; init; }
+    public required string PrimaryPath { get; init; }
+    public long PrimaryBytes { get; init; }
+    public string? ProxyPath { get; init; }
+    public long ProxyBytes { get; init; }
+    public string? ThumbSidecarPath { get; init; }
+    public long ThumbSidecarBytes { get; init; }
+    public string? SrtPath { get; init; }
+    public long SrtBytes { get; init; }
+    public required string VerifiedCloudAccountEmail { get; init; }
+    public required string VerifiedCloudFileId { get; init; }
+    public required string VerifiedMd5 { get; init; }
+
+    public long TotalBytes => PrimaryBytes + ProxyBytes + ThumbSidecarBytes + SrtBytes;
+}
+
+public sealed class FreeUpSpacePlan
+{
+    public string DriveRoot { get; init; } = string.Empty;
+    public IReadOnlyList<FreeUpSpaceCandidate> VerifiedCandidates { get; init; } = [];
+    public int LockedUnuploadedCount { get; init; }
+    public long LockedUnuploadedBytes { get; init; }
+
+    public int VideoAndPhotoCount => VerifiedCandidates.Count;
+    public int ProxyCount => VerifiedCandidates.Count(c => !string.IsNullOrWhiteSpace(c.ProxyPath));
+    public int SrtCount => VerifiedCandidates.Count(c => !string.IsNullOrWhiteSpace(c.SrtPath));
+
+    public long PrimaryBytes => VerifiedCandidates.Sum(c => c.PrimaryBytes);
+    public long ProxyBytes => VerifiedCandidates.Sum(c => c.ProxyBytes);
+    public long SrtBytes => VerifiedCandidates.Sum(c => c.SrtBytes);
+    public long TotalReclaimableBytes => VerifiedCandidates.Sum(c => c.TotalBytes);
+}
+
+public sealed class WatchedFolderRecord
+{
+    public string FolderPath { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
+    public int TotalClips { get; set; }
+    public int SyncedClips { get; set; }
+    public int PendingClips { get; set; }
+}
+
+public sealed class DriveExplorerItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string RelativePath { get; set; } = string.Empty;
+    public bool IsDirectory { get; set; }
+    public long SizeBytes { get; set; }
+    public string MimeType { get; set; } = string.Empty;
+    public DateTime ModifiedLocal { get; set; }
+    public string Md5Checksum { get; set; } = string.Empty;
+    public string? WebViewLink { get; set; }
+    public DriveExplorerItem Self => this;
+
+    public string FormattedSize => IsDirectory ? "Folder" : UnifiedFootageItem.FormatBytes(SizeBytes);
+    public string FormattedDate => ModifiedLocal > new DateTime(2001, 1, 1)
+        ? ModifiedLocal.ToString("dd MMM yyyy HH:mm")
+        : "--";
+    public string ShortMd5 => string.IsNullOrWhiteSpace(Md5Checksum)
+        ? "--"
+        : (Md5Checksum.Length > 12 ? $"{Md5Checksum[..12]}..." : Md5Checksum);
+}
+
+public enum CloudStreamQuality
+{
+    Auto = 0,
+    DataSaver = 1,
+    StandardBuffered = 2,
+    Original = 3
+}
+
+public sealed class AppSettingsModel
+{
+    public string LanguageCode { get; set; } = "id-ID";
+    public string ThemeMode { get; set; } = "Dark";
+    public string StagingFolderPath { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SkyVault",
+        "Staging");
+    public bool AutoCleanStaging { get; set; } = true;
+    public long BandwidthLimitKbps { get; set; } = 0; // 0 = Unlimited
+    public bool SyncProxyFiles { get; set; } = false;
+    public bool MinimizeToTray { get; set; } = true;
+    public bool VerifyLiveBeforeDelete { get; set; } = true;
+    public string DefaultSessionLabel { get; set; } = string.Empty;
+    public CloudStreamQuality CloudStreamQuality { get; set; } = CloudStreamQuality.Auto;
+}
