@@ -42,15 +42,16 @@ public sealed class SrtTelemetryParserTests
         Assert.Equal(45.8, f2!.RelativeAltitudeMeters);
         Assert.True(f2.DistanceMeters > 10.0);
         Assert.True(f2.SpeedMps > 10.0);
+        Assert.Equal(3.3, f2.VerticalSpeedMps);
     }
 
     [Fact]
-    public void ParseContent_LegacyDjiMavicFormat_HandlesLonLatOrderCorrectly()
+    public void ParseContent_LegacyDjiMavicFormat_HandlesLonLatOrderAndHsVsCorrectly()
     {
         const string legacySrt = """
             1
             00:00:00,000 --> 00:00:01,000
-            F/2.8, SS 500, ISO 200, EV 0, GPS (115.1602, -8.8481, 64), D 120.4m, H 64.0m, H.S 8.5m/s
+            F/2.8, SS 500, ISO 200, EV 0, GPS (115.1602, -8.8481, 64), D 120.4m, H 64.0m, H.S 8.5m/s, V.S 1.2m/s
             """;
 
         var parser = new SrtTelemetryParser();
@@ -64,10 +65,28 @@ public sealed class SrtTelemetryParserTests
         Assert.Equal(64.0, f.RelativeAltitudeMeters);
         Assert.Equal(120.4, f.DistanceMeters);
         Assert.Equal(8.5, f.SpeedMps);
+        Assert.Equal(1.2, f.VerticalSpeedMps);
     }
 
     [Fact]
-    public void ParseContent_PotensicAtomAssFormat_ExtractsGpsKmhSpeedAndCameraSpecs()
+    public void ParseContent_LegacyDotFormatWithDsAndHs_MapsHorizontalDsAndVerticalHs()
+    {
+        const string srt = """
+            1
+            00:00:00,000 --> 00:00:01,000
+            F/2.8, SS 500, ISO 200, EV 0, GPS (115.1602, -8.8481, 64), D 120.4m, H 64.0m, D.S 8.5m/s, H.S 1.5m/s
+            """;
+
+        var parser = new SrtTelemetryParser();
+        var frames = parser.ParseContent(srt);
+
+        var f = Assert.Single(frames);
+        Assert.Equal(8.5, f.SpeedMps);
+        Assert.Equal(1.5, f.VerticalSpeedMps);
+    }
+
+    [Fact]
+    public void ParseContent_PotensicAtomAssFormat_ExtractsDsHorizontalAndHsVerticalSpeeds()
     {
         const string atomSrt = """
             1
@@ -84,8 +103,49 @@ public sealed class SrtTelemetryParserTests
         Assert.Equal(114, f.Iso);
         Assert.Equal(6.3, f.RelativeAltitudeMeters);
         Assert.Equal(5.1, f.DistanceMeters);
-        Assert.Equal(1.0, f.SpeedMps); // 3.6 km/h == 1.0 m/s
+        Assert.Equal(2.0, f.SpeedMps); // DS: 7.2 km/h == 2.0 m/s horizontal speed
+        Assert.Equal(1.0, f.VerticalSpeedMps); // HS: 3.6 km/h == 1.0 m/s vertical speed
         Assert.Equal(-3.005152, f.Latitude!.Value, 5);
         Assert.Equal(106.739120, f.Longitude!.Value, 5);
+    }
+
+    [Fact]
+    public void ParseContent_PotensicAtomMpsFormat_ExtractsZeroHsAndNonZeroDs()
+    {
+        const string realAtomSrt = """
+            1
+            00:00:02,132 --> 00:00:02,665
+            {\a2\fs8}F1.8 SS:1/50 ISO: 112 EV:0.0 H:1.7m D:24m HS:0.0m/s DS:0.3m/s GPS:(106.163155,-1.869957) ZOOM:1.00X
+            """;
+
+        var parser = new SrtTelemetryParser();
+        var frames = parser.ParseContent(realAtomSrt);
+
+        var f = Assert.Single(frames);
+        Assert.Equal(0.3, f.SpeedMps);
+        Assert.Equal(0.0, f.VerticalSpeedMps);
+        Assert.Equal(-1.869957, f.Latitude!.Value, 6);
+        Assert.Equal(106.163155, f.Longitude!.Value, 6);
+    }
+
+    [Fact]
+    public void TryExtractRepresentativeGpsFromContent_SkipsZeroCoordinatesAndReturnsFirstValidFix()
+    {
+        const string srtWithZeroPrefix = """
+            1
+            00:00:00,000 --> 00:00:00,533
+            {\a2\fs8}F1.8 SS:1/50 ISO: 112 EV:0 H:0.0m D:0m HS:0.0m/s DS:0.0m/s GPS:(0.000000,0.000000)
+
+            2
+            00:00:00,533 --> 00:00:01,066
+            {\a2\fs8}F1.8 SS:1/50 ISO: 112 EV:0 H:1.7m D:24m HS:0.0m/s DS:0.3m/s GPS:(106.163147,-1.869958)
+            """;
+
+        var parser = new SrtTelemetryParser();
+        var gps = parser.TryExtractRepresentativeGpsFromContent(srtWithZeroPrefix);
+
+        Assert.NotNull(gps);
+        Assert.Equal(-1.869958, gps!.Value.Latitude, 6);
+        Assert.Equal(106.163147, gps.Value.Longitude, 6);
     }
 }

@@ -131,7 +131,7 @@
                             BorderThickness="1"
                             Visibility="Collapsed">
                         <StackPanel Spacing="6">
-                            <StackPanel Orientation="Horizontal" Spacing="24" HorizontalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="20" HorizontalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
                                     <TextBlock x:Name="HudAltText" Text="ALT (H): -- m" FontSize="13" FontWeight="Bold" />
@@ -142,7 +142,11 @@
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="TopSpeed" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
-                                    <TextBlock x:Name="HudSpeedText" Text="SPD: -- m/s" FontSize="13" FontWeight="Bold" />
+                                    <TextBlock x:Name="HudSpeedText" Text="SPD (DS): -- m/s" FontSize="13" FontWeight="Bold" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <ic:VaultIcon Symbol="ArrowUp" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                                    <TextBlock x:Name="HudVertSpeedText" Text="V-SPD (HS): -- m/s" FontSize="13" FontWeight="Bold" />
                                 </StackPanel>
                             </StackPanel>
 

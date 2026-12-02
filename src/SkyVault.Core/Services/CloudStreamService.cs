@@ -218,6 +218,13 @@ public sealed partial class CloudStreamService
         }
     }
 
+    public string? TryGetCachedCompanionSrtPath(string? driveVideoFileId)
+    {
+        if (!IsRealGoogleDriveFileId(driveVideoFileId)) return null;
+        string cachedSrt = Path.Combine(_cloudPreviewCacheDir, $"{driveVideoFileId}.srt");
+        return File.Exists(cachedSrt) && new FileInfo(cachedSrt).Length > 0 ? cachedSrt : null;
+    }
+
     public async Task<string?> TryFetchCompanionSrtAsync(
         GoogleAccountProfile account,
         string driveVideoFileId,

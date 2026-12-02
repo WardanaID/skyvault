@@ -193,20 +193,32 @@ public sealed class FootageComparisonEngine
 
         if (!string.IsNullOrWhiteSpace(searchQuery))
         {
-            var term = searchQuery.Trim();
-            query = query.Where(i =>
-                i.FileName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                (i.SessionLabel?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (i.CloudFolderPath?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (i.CloudAccountEmail?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                i.CaptureTimeLocal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture).Contains(term, StringComparison.OrdinalIgnoreCase));
+            var tokens = searchQuery.Trim().Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (tokens.Length > 0)
+            {
+                var searchCulture = languageCode.StartsWith("id", StringComparison.OrdinalIgnoreCase)
+                    ? new CultureInfo("id-ID")
+                    : new CultureInfo("en-US");
+
+                query = query.Where(i =>
+                {
+                    string dateIso = i.CaptureTimeLocal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    string dateLocalized = i.CaptureTimeLocal.ToString("dddd dd MMM yyyy", searchCulture);
+                    return tokens.All(token =>
+                        i.FileName.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                        (i.LocationName?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (i.SessionLabel?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (i.CloudFolderPath?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (i.CloudAccountEmail?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        dateIso.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                        dateLocalized.Contains(token, StringComparison.OrdinalIgnoreCase));
+                });
+            }
         }
 
         var culture = languageCode.StartsWith("id", StringComparison.OrdinalIgnoreCase)
             ? new CultureInfo("id-ID")
             : new CultureInfo("en-US");
-
-        bool isId = languageCode.StartsWith("id", StringComparison.OrdinalIgnoreCase);
 
         var groups = query
             .GroupBy(i => DateOnly.FromDateTime(i.CaptureTimeLocal))
@@ -236,15 +248,56 @@ public sealed class FootageComparisonEngine
                     group.Items.Add(item);
                 }
 
-                group.SubHeader = isId
-                    ? $"{group.TotalCount} klip ({group.SyncedCount} di Cloud, {group.PendingCount} belum upload)"
-                    : $"{group.TotalCount} clips ({group.SyncedCount} in Cloud, {group.PendingCount} pending)";
+                group.RefreshMetadata(languageCode);
 
                 return group;
             })
             .ToList();
 
         return groups;
+    }
+
+    public static void PropagateSameFlightLocations(IList<UnifiedFootageItem> catalog)
+    {
+        var geolocatedByDate = catalog
+            .Where(i => !string.IsNullOrWhiteSpace(i.LocationName))
+            .GroupBy(i => DateOnly.FromDateTime(i.CaptureTimeLocal))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        if (geolocatedByDate.Count == 0) return;
+
+        foreach (var item in catalog)
+        {
+            if (!string.IsNullOrWhiteSpace(item.LocationName) || item.HasSrt)
+            {
+                continue;
+            }
+
+            var date = DateOnly.FromDateTime(item.CaptureTimeLocal);
+            if (!geolocatedByDate.TryGetValue(date, out var siblings))
+            {
+                continue;
+            }
+
+            UnifiedFootageItem? closest = null;
+            double minHours = 3.0001;
+            foreach (var sib in siblings)
+            {
+                double diffHours = Math.Abs((item.CaptureTimeLocal - sib.CaptureTimeLocal).TotalHours);
+                if (diffHours <= 3.0 && diffHours < minHours)
+                {
+                    minHours = diffHours;
+                    closest = sib;
+                }
+            }
+
+            if (closest is not null)
+            {
+                item.Latitude = closest.Latitude;
+                item.Longitude = closest.Longitude;
+                item.LocationName = closest.LocationName;
+            }
+        }
     }
 
     public static void UpdateRemovableDriveMetrics(

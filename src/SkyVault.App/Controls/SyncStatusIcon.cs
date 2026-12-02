@@ -60,6 +60,12 @@ public sealed class SyncStatusIcon : Grid
         typeof(SyncStatusIcon),
         new PropertyMetadata(null, OnVisualPropertyChanged));
 
+    public static readonly DependencyProperty CustomTooltipProperty = DependencyProperty.Register(
+        nameof(CustomTooltip),
+        typeof(string),
+        typeof(SyncStatusIcon),
+        new PropertyMetadata(null, OnVisualPropertyChanged));
+
     public FootageSyncStatus Status
     {
         get => (FootageSyncStatus)GetValue(StatusProperty);
@@ -76,6 +82,12 @@ public sealed class SyncStatusIcon : Grid
     {
         get => (string?)GetValue(CloudEmailProperty);
         set => SetValue(CloudEmailProperty, value);
+    }
+
+    public string? CustomTooltip
+    {
+        get => (string?)GetValue(CustomTooltipProperty);
+        set => SetValue(CustomTooltipProperty, value);
     }
 
     private readonly StackPanel _row;
@@ -127,7 +139,7 @@ public sealed class SyncStatusIcon : Grid
             _row.Children.Add(sdHost);
         }
 
-        ToolTipService.SetToolTip(this, tooltip);
+        ToolTipService.SetToolTip(this, !string.IsNullOrWhiteSpace(CustomTooltip) ? CustomTooltip : tooltip);
     }
 
     private static (string? InnerSvg, Brush InnerBrush, Brush CloudBrush, bool ShowSd, string Tooltip) ResolveVisualSpec(

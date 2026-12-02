@@ -19,6 +19,7 @@ public sealed partial class MainViewModel : ObservableObject
     public DroneMediaScanner Scanner { get; }
     public FootageComparisonEngine ComparisonEngine { get; }
     public SrtTelemetryParser SrtParser { get; }
+    public ReverseGeocodingService GeocodingService { get; }
     public GoogleAuthService AuthService { get; }
     public GoogleDriveSyncService DriveSyncService { get; }
     public RcloneDriveService RcloneService { get; }
@@ -236,6 +237,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 foreach (var acc in Accounts) acc.NotifyLocalizationChanged();
                 OnPropertyChanged(nameof(ActiveAccountTooltipText));
+                RebuildFilteredGroupsOnUi();
             });
         };
 
@@ -243,6 +245,7 @@ public sealed partial class MainViewModel : ObservableObject
         Scanner = new DroneMediaScanner();
         ComparisonEngine = new FootageComparisonEngine();
         SrtParser = new SrtTelemetryParser();
+        GeocodingService = new ReverseGeocodingService(Database);
         AuthService = new GoogleAuthService(Database);
         DriveSyncService = new GoogleDriveSyncService(Database, AuthService);
         RcloneService = new RcloneDriveService(Database);
@@ -491,8 +494,11 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusBannerText = "Memindai sumber footage...";
             });
 
-            var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs) = await Task.Run(async () =>
+            var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs, footageGeoMap) = await Task.Run(async () =>
             {
+                await GeocodingService.EnsureCacheLoadedAsync().ConfigureAwait(false);
+                var geoMap = await Database.LoadAllFootageGeoCacheAsync().ConfigureAwait(false);
+
                 var drives = Scanner.GetDetectedRemovableDrives();
                 var watched = await Database.GetWatchedFoldersAsync().ConfigureAwait(false);
                 var locals = new List<ScannedLocalFootage>();
@@ -545,10 +551,10 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
 
-                return (drives, watched, locals, needHash, cFiles, dbJobs);
+                return (drives, watched, locals, needHash, cFiles, dbJobs, geoMap);
             }, scanToken).ConfigureAwait(false);
 
-            var initialUnified = await Task.Run(() =>
+            var initialUnified = await Task.Run(async () =>
             {
                 var cat = ComparisonEngine.BuildUnifiedCatalog(allScannedLocal, cloudFiles, jobs);
                 foreach (var item in cat)
@@ -562,6 +568,13 @@ public sealed partial class MainViewModel : ObservableObject
                             item.SizeBytes);
                     }
                 }
+
+                var linkedGeo = HydrateCachedAndLocalLocations(cat, footageGeoMap);
+                if (linkedGeo.Count > 0)
+                {
+                    await Database.UpsertFootageGeoBatchAsync(linkedGeo).ConfigureAwait(false);
+                }
+
                 FootageComparisonEngine.UpdateRemovableDriveMetrics(detectedDrives, cat);
                 UpdateWatchedFolderCounts(watchedRecords, cat);
                 return cat;
@@ -626,7 +639,7 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }, scanToken).ConfigureAwait(false);
 
-                var reconciled = await Task.Run(() =>
+                var reconciled = await Task.Run(async () =>
                 {
                     var cat = ComparisonEngine.BuildUnifiedCatalog(allScannedLocal, cloudFiles, jobs);
                     foreach (var item in cat)
@@ -640,6 +653,13 @@ public sealed partial class MainViewModel : ObservableObject
                                 item.SizeBytes);
                         }
                     }
+
+                    var linkedGeo = HydrateCachedAndLocalLocations(cat, footageGeoMap);
+                    if (linkedGeo.Count > 0)
+                    {
+                        await Database.UpsertFootageGeoBatchAsync(linkedGeo).ConfigureAwait(false);
+                    }
+
                     FootageComparisonEngine.UpdateRemovableDriveMetrics(detectedDrives, cat);
                     UpdateWatchedFolderCounts(watchedRecords, cat);
                     return cat;
@@ -786,6 +806,8 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }, scanToken);
             }
+
+            _ = Task.Run(() => EnrichMissingLocationsInBackgroundAsync(_masterCatalog, scanToken), scanToken);
         }
         catch (OperationCanceledException)
         {
@@ -798,6 +820,253 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusBannerText = string.Empty;
                 RaiseToast($"Pemindaian terhenti: {ex.Message}");
             });
+        }
+    }
+
+    private static List<string> BuildFootageGeoKeys(UnifiedFootageItem item)
+    {
+        var keys = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(item.CloudFileId))
+        {
+            keys.Add($"DRIVE::{item.CloudFileId}");
+        }
+        if (!string.IsNullOrWhiteSpace(item.Md5Checksum))
+        {
+            keys.Add($"MD5::{item.Md5Checksum.ToLowerInvariant()}");
+        }
+        if (!string.IsNullOrWhiteSpace(item.CloudMd5Checksum) &&
+            !string.Equals(item.CloudMd5Checksum, item.Md5Checksum, StringComparison.OrdinalIgnoreCase))
+        {
+            keys.Add($"MD5::{item.CloudMd5Checksum.ToLowerInvariant()}");
+        }
+        if (!string.IsNullOrWhiteSpace(item.LocalSrtPath))
+        {
+            keys.Add($"LOCAL::{item.LocalSrtPath}");
+        }
+        return keys;
+    }
+
+    private List<(string CacheKey, double Latitude, double Longitude, string LocationName)> HydrateCachedAndLocalLocations(
+        IList<UnifiedFootageItem> catalog,
+        IReadOnlyDictionary<string, (double Latitude, double Longitude, string LocationName)> footageGeoMap)
+    {
+        var entriesToPersist = new List<(string CacheKey, double Latitude, double Longitude, string LocationName)>();
+
+        foreach (var item in catalog)
+        {
+            bool foundInFootageCache = false;
+            foreach (var key in BuildFootageGeoKeys(item))
+            {
+                if (footageGeoMap.TryGetValue(key, out var cachedGeo))
+                {
+                    item.Latitude = cachedGeo.Latitude;
+                    item.Longitude = cachedGeo.Longitude;
+                    if (!string.IsNullOrWhiteSpace(cachedGeo.LocationName))
+                    {
+                        item.LocationName = cachedGeo.LocationName;
+                    }
+                    foundInFootageCache = true;
+                    break;
+                }
+            }
+
+            if (!item.Latitude.HasValue || !item.Longitude.HasValue)
+            {
+                string? srtPath = !string.IsNullOrWhiteSpace(item.LocalSrtPath) && File.Exists(item.LocalSrtPath)
+                    ? item.LocalSrtPath
+                    : CloudStreams.TryGetCachedCompanionSrtPath(item.CloudFileId);
+
+                if (!string.IsNullOrWhiteSpace(srtPath))
+                {
+                    var gps = SrtParser.TryExtractRepresentativeGpsFromFile(srtPath);
+                    if (gps.HasValue)
+                    {
+                        item.Latitude = gps.Value.Latitude;
+                        item.Longitude = gps.Value.Longitude;
+                    }
+                }
+            }
+
+            if (item.Latitude.HasValue && item.Longitude.HasValue && string.IsNullOrWhiteSpace(item.LocationName))
+            {
+                string? cachedLocation = GeocodingService.TryGetCachedLocation(item.Latitude.Value, item.Longitude.Value);
+                if (!string.IsNullOrWhiteSpace(cachedLocation))
+                {
+                    item.LocationName = cachedLocation;
+                    foreach (var key in BuildFootageGeoKeys(item))
+                    {
+                        if (!footageGeoMap.TryGetValue(key, out var existing) || string.IsNullOrWhiteSpace(existing.LocationName))
+                        {
+                            entriesToPersist.Add((key, item.Latitude.Value, item.Longitude.Value, cachedLocation));
+                        }
+                    }
+                }
+            }
+            else if (foundInFootageCache && item.Latitude.HasValue && item.Longitude.HasValue && !string.IsNullOrWhiteSpace(item.LocationName))
+            {
+                foreach (var key in BuildFootageGeoKeys(item))
+                {
+                    if (!footageGeoMap.ContainsKey(key))
+                    {
+                        entriesToPersist.Add((key, item.Latitude.Value, item.Longitude.Value, item.LocationName));
+                    }
+                }
+            }
+        }
+
+        FootageComparisonEngine.PropagateSameFlightLocations(catalog);
+        return entriesToPersist;
+    }
+
+    private async Task EnrichMissingLocationsInBackgroundAsync(
+        IReadOnlyList<UnifiedFootageItem> catalogSnapshot,
+        CancellationToken scanToken)
+    {
+        try
+        {
+            await GeocodingService.EnsureCacheLoadedAsync().ConfigureAwait(false);
+
+            var pendingCoordsLock = new object();
+            var itemsWithCoords = new List<(UnifiedFootageItem Item, double Lat, double Lon, bool NewlyDownloaded)>();
+
+            foreach (var item in catalogSnapshot)
+            {
+                if (item.Latitude.HasValue && item.Longitude.HasValue && string.IsNullOrWhiteSpace(item.LocationName))
+                {
+                    itemsWithCoords.Add((item, item.Latitude.Value, item.Longitude.Value, false));
+                }
+            }
+
+            var itemsNeedingCloudSrt = catalogSnapshot
+                .Where(x => x.CloudHasCompanionSrt &&
+                            !x.Latitude.HasValue &&
+                            string.IsNullOrWhiteSpace(x.LocalSrtPath) &&
+                            !string.IsNullOrWhiteSpace(x.CloudFileId))
+                .ToList();
+
+            if (itemsNeedingCloudSrt.Count > 0)
+            {
+                var accountsSnapshot = await Database.GetAccountsAsync().ConfigureAwait(false);
+                await Parallel.ForEachAsync(
+                    itemsNeedingCloudSrt,
+                    new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = scanToken },
+                    async (cloudItem, innerCt) =>
+                    {
+                        var acc = accountsSnapshot.FirstOrDefault(a => a.AccountId == cloudItem.CloudAccountId)
+                                  ?? accountsSnapshot.FirstOrDefault(a => string.Equals(a.Email, cloudItem.CloudAccountEmail, StringComparison.OrdinalIgnoreCase))
+                                  ?? accountsSnapshot.FirstOrDefault();
+                        if (acc is null) return;
+
+                        string? srtPath = await CloudStreams.TryFetchCompanionSrtAsync(
+                            acc,
+                            cloudItem.CloudFileId!,
+                            cloudItem.BaseName,
+                            innerCt).ConfigureAwait(false);
+
+                        if (string.IsNullOrWhiteSpace(srtPath)) return;
+
+                        var gps = SrtParser.TryExtractRepresentativeGpsFromFile(srtPath);
+                        if (gps.HasValue)
+                        {
+                            lock (pendingCoordsLock)
+                            {
+                                itemsWithCoords.Add((cloudItem, gps.Value.Latitude, gps.Value.Longitude, true));
+                            }
+                        }
+                    }).ConfigureAwait(false);
+            }
+
+            if (scanToken.IsCancellationRequested || itemsWithCoords.Count == 0)
+            {
+                return;
+            }
+
+            var rawDownloadedEntries = itemsWithCoords
+                .Where(x => x.NewlyDownloaded)
+                .SelectMany(x => BuildFootageGeoKeys(x.Item).Select(k => (k, x.Lat, x.Lon, string.Empty)))
+                .ToList();
+            if (rawDownloadedEntries.Count > 0)
+            {
+                await Database.UpsertFootageGeoBatchAsync(rawDownloadedEntries).ConfigureAwait(false);
+            }
+
+            var gridGroups = itemsWithCoords
+                .GroupBy(x => ReverseGeocodingService.BuildGridKey(x.Lat, x.Lon), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (var grp in gridGroups)
+            {
+                if (scanToken.IsCancellationRequested) break;
+
+                var rep = grp.First();
+                string? locationName = await GeocodingService.ResolveLocationAsync(rep.Lat, rep.Lon, scanToken).ConfigureAwait(false);
+
+                if (string.IsNullOrWhiteSpace(locationName))
+                {
+                    var coordsOnly = grp.Where(x => x.NewlyDownloaded).ToList();
+                    if (coordsOnly.Count > 0)
+                    {
+                        RunOnUi(() =>
+                        {
+                            if (scanToken.IsCancellationRequested) return;
+                            foreach (var entry in coordsOnly)
+                            {
+                                entry.Item.Latitude = entry.Lat;
+                                entry.Item.Longitude = entry.Lon;
+                            }
+                        });
+                    }
+                    continue;
+                }
+
+                var geoEntries = grp
+                    .SelectMany(x => BuildFootageGeoKeys(x.Item).Select(k => (k, x.Lat, x.Lon, locationName)))
+                    .ToList();
+
+                if (geoEntries.Count > 0)
+                {
+                    await Database.UpsertFootageGeoBatchAsync(geoEntries).ConfigureAwait(false);
+                }
+
+                var resolvedGroupItems = grp.ToList();
+                RunOnUi(() =>
+                {
+                    if (scanToken.IsCancellationRequested) return;
+
+                    foreach (var entry in resolvedGroupItems)
+                    {
+                        entry.Item.Latitude = entry.Lat;
+                        entry.Item.Longitude = entry.Lon;
+                        entry.Item.LocationName = locationName;
+                    }
+
+                    FootageComparisonEngine.PropagateSameFlightLocations(_masterCatalog);
+
+                    if (!string.IsNullOrWhiteSpace(SearchQuery))
+                    {
+                        RebuildFilteredGroupsOnUi();
+                    }
+                    else
+                    {
+                        RefreshTimelineGroupMetadataOnUi();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLogger.LogWarning("Geolocation", $"Background reverse-geocoding terhenti: {ex.Message}");
+        }
+    }
+
+    private void RefreshTimelineGroupMetadataOnUi()
+    {
+        foreach (var g in TimelineGroups)
+        {
+            g.RefreshMetadata(Loc.LanguageCode);
         }
     }
 
@@ -1009,6 +1278,7 @@ public sealed partial class MainViewModel : ObservableObject
             IsCurrentFileIndeterminate = true;
 
             ClearSelection();
+            RefreshTimelineGroupMetadataOnUi();
             RefreshStagingAndQueueMetrics();
             EnsureUploadWorkerRunning();
         });
@@ -1081,6 +1351,7 @@ public sealed partial class MainViewModel : ObservableObject
             IsQueuePaused = false;
             IsUploadWidgetVisible = true;
             IsUploadWidgetMinimized = false;
+            RefreshTimelineGroupMetadataOnUi();
             RefreshStagingAndQueueMetrics();
             EnsureUploadWorkerRunning();
         });
@@ -1144,6 +1415,7 @@ public sealed partial class MainViewModel : ObservableObject
                 catalogItem.SyncStatus = FootageSyncStatus.LocalOnly;
                 catalogItem.UploadProgressPercent = 0;
             }
+            RefreshTimelineGroupMetadataOnUi();
             RefreshStagingAndQueueMetrics();
         });
     }
@@ -1496,8 +1768,13 @@ public sealed partial class MainViewModel : ObservableObject
 
                             if (linkedItem is not null)
                             {
+                                bool statusChanged = linkedItem.SyncStatus != FootageSyncStatus.Uploading;
                                 linkedItem.SyncStatus = FootageSyncStatus.Uploading;
                                 linkedItem.UploadProgressPercent = pct;
+                                if (statusChanged)
+                                {
+                                    RefreshTimelineGroupMetadataOnUi();
+                                }
                             }
 
                             bool indeterminate = snap.Stage == TransferStage.ConnectingDrive && snap.BytesSent == 0;
@@ -1604,6 +1881,15 @@ public sealed partial class MainViewModel : ObservableObject
                             linkedItem.CloudHasCompanionSrt = cloudRecord.HasCompanionSrt;
                             linkedItem.SyncStatus = doneStatus;
                             linkedItem.UploadProgressPercent = 100;
+
+                            if (linkedItem.Latitude.HasValue && linkedItem.Longitude.HasValue)
+                            {
+                                var driveGeoEntries = new List<(string CacheKey, double Latitude, double Longitude, string LocationName)>
+                                {
+                                    ($"DRIVE::{cloudRecord.DriveFileId}", linkedItem.Latitude.Value, linkedItem.Longitude.Value, linkedItem.LocationName ?? string.Empty)
+                                };
+                                _ = Task.Run(() => Database.UpsertFootageGeoBatchAsync(driveGeoEntries));
+                            }
                         }
 
                         if (targetAcc.IndexedClipCount >= 0)
@@ -1617,6 +1903,7 @@ public sealed partial class MainViewModel : ObservableObject
                         PendingCount = _masterCatalog.Count(i => i.IsPendingUpload || i.IsActivelyTransferring);
                         SyncedCount = _masterCatalog.Count(i => i.IsSyncedSafe);
                         OnSdCount = _masterCatalog.Count(i => i.HasLocalSource);
+                        RefreshTimelineGroupMetadataOnUi();
                         RefreshStagingAndQueueMetrics();
                     });
                 }
@@ -1686,6 +1973,7 @@ public sealed partial class MainViewModel : ObservableObject
                         CurrentUploadingStageText = "Klik Log Error untuk salin detail atau Coba Lagi";
                         CurrentUploadingFileDetail = ex.Message;
                         IsCurrentFileIndeterminate = false;
+                        RefreshTimelineGroupMetadataOnUi();
                         RefreshStagingAndQueueMetrics();
                     });
                 }

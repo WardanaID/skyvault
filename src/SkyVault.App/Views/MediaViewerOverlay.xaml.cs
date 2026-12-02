@@ -105,7 +105,8 @@ public sealed partial class MediaViewerOverlay : UserControl
 
         OpenDriveWebBtn.Visibility = !string.IsNullOrWhiteSpace(item.CloudWebViewLink) ? Visibility.Visible : Visibility.Collapsed;
 
-        DetailSpecsText.Text = $"{item.ResolutionBadge}  |  {item.FormattedSize}\nDiambil: {item.CaptureTimeLocal:dd MMM yyyy HH:mm:ss}";
+        DetailSpecsText.Text = $"{item.ResolutionBadge}  |  {item.FormattedSize}\nDiambil: {item.CaptureTimeLocal:dd MMM yyyy HH:mm:ss}" +
+            (item.HasLocation ? $"\nLokasi: {item.LocationName}" : string.Empty);
         DetailLocalPathText.Text = !string.IsNullOrWhiteSpace(item.LocalFilePath)
             ? $"{item.LocalFilePath}{(item.HasSrt ? " (+ .SRT)" : "")}{(item.HasProxy ? " (+ Proxy)" : "")}"
             : "Tidak ada di kartu memori (Diputar langsung dari Cloud)";
@@ -226,9 +227,13 @@ public sealed partial class MediaViewerOverlay : UserControl
                         if (_currentItem?.UniqueKey != item.UniqueKey) return;
                         _srtFrames = parsed;
                         UpdateHudVisibility();
-                        if (_srtFrames.Count > 0 && VideoPlayer.Visibility == Visibility.Visible)
+                        if (_srtFrames.Count > 0)
                         {
-                            _hudSyncTimer.Start();
+                            ApplyTelemetryFrameToHud(_srtFrames[0]);
+                            if (VideoPlayer.Visibility == Visibility.Visible)
+                            {
+                                _hudSyncTimer.Start();
+                            }
                         }
                     });
                 }
@@ -722,9 +727,15 @@ public sealed partial class MediaViewerOverlay : UserControl
         var frame = SrtTelemetryParser.FindFrameAt(_srtFrames, pos);
         if (frame is null) return;
 
+        ApplyTelemetryFrameToHud(frame);
+    }
+
+    private void ApplyTelemetryFrameToHud(TelemetryFrame frame)
+    {
         HudAltText.Text = frame.RelativeAltitudeMeters.HasValue ? $"ALT (H): {frame.RelativeAltitudeMeters.Value:0.0} m" : "ALT (H): --";
         HudDistText.Text = frame.DistanceMeters.HasValue ? $"DIST (D): {frame.DistanceMeters.Value:0.0} m" : "DIST (D): --";
-        HudSpeedText.Text = frame.SpeedMps.HasValue ? $"SPD: {frame.SpeedMps.Value:0.0} m/s" : "SPD: --";
+        HudSpeedText.Text = frame.SpeedMps.HasValue ? $"SPD (DS): {frame.SpeedMps.Value:0.0} m/s" : "SPD (DS): --";
+        HudVertSpeedText.Text = frame.VerticalSpeedMps.HasValue ? $"V-SPD (HS): {frame.VerticalSpeedMps.Value:0.0} m/s" : "V-SPD (HS): --";
         HudGpsText.Text = frame.HasGps ? $"GPS: {frame.Latitude:0.00000}, {frame.Longitude:0.00000}" : "GPS: Tidak tersedia";
 
         string iso = frame.Iso.HasValue ? $"ISO {frame.Iso.Value}" : "ISO --";

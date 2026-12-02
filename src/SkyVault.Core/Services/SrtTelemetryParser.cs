@@ -45,8 +45,14 @@ public sealed partial class SrtTelemetryParser
     [GeneratedRegex(@"(?:^|\s|,)D\s*:?\s*(?<dist>[0-9.]+)\s*m\b", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
     private static partial Regex LegacyDistRegex();
 
-    [GeneratedRegex(@"H\.?S\s*:?\s*(?<spd>[-+0-9.]+)\s*(?<unit>km/h|m/s)", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
-    private static partial Regex SpeedRegex();
+    [GeneratedRegex(@"(?:^|\s|,)D\.?S\s*:?\s*(?<spd>[-+0-9.]+)\s*(?<unit>km/h|m/s)", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+    private static partial Regex DistanceSpeedRegex();
+
+    [GeneratedRegex(@"(?:^|\s|,)H\.?S\s*:?\s*(?<spd>[-+0-9.]+)\s*(?<unit>km/h|m/s)", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+    private static partial Regex HeightSpeedRegex();
+
+    [GeneratedRegex(@"(?:^|\s|,)V\.?S\s*:?\s*(?<spd>[-+0-9.]+)\s*(?<unit>km/h|m/s)", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+    private static partial Regex ExplicitVerticalSpeedRegex();
 
     public async Task<List<TelemetryFrame>> ParseFileAsync(string srtFilePath, CancellationToken cancellationToken = default)
     {
@@ -72,7 +78,9 @@ public sealed partial class SrtTelemetryParser
         double? homeLon = null;
         double? prevLat = null;
         double? prevLon = null;
+        double? prevRelAlt = null;
         TimeSpan? prevTime = null;
+        TimeSpan? prevAltTime = null;
 
         int frameIndex = 0;
 
@@ -151,16 +159,35 @@ public sealed partial class SrtTelemetryParser
             var dMatch = LegacyDistRegex().Match(cleaned);
             if (dMatch.Success) dist = ParseNullableDouble(dMatch.Groups["dist"].Value);
 
-            double? speed = null;
-            var sMatch = SpeedRegex().Match(cleaned);
-            if (sMatch.Success)
+            double? dsSpd = ParseSpeedMatchMps(DistanceSpeedRegex().Match(cleaned));
+            double? hsSpd = ParseSpeedMatchMps(HeightSpeedRegex().Match(cleaned));
+            double? vsSpd = ParseSpeedMatchMps(ExplicitVerticalSpeedRegex().Match(cleaned));
+
+            double? horizSpeed;
+            double? vertSpeed;
+            if (vsSpd.HasValue)
             {
-                var rawSpd = ParseNullableDouble(sMatch.Groups["spd"].Value);
-                if (rawSpd.HasValue)
+                horizSpeed = dsSpd ?? hsSpd;
+                vertSpeed = vsSpd;
+            }
+            else
+            {
+                horizSpeed = dsSpd;
+                vertSpeed = hsSpd;
+            }
+
+            if (relAlt.HasValue)
+            {
+                if (!vertSpeed.HasValue && prevRelAlt.HasValue && prevAltTime.HasValue)
                 {
-                    bool isKmh = sMatch.Groups["unit"].Value.Equals("km/h", StringComparison.OrdinalIgnoreCase);
-                    speed = isKmh ? Math.Round(rawSpd.Value / 3.6, 1) : rawSpd.Value;
+                    var dtAlt = (startTime - prevAltTime.Value).TotalSeconds;
+                    if (dtAlt > 0.05)
+                    {
+                        vertSpeed = Math.Round((relAlt.Value - prevRelAlt.Value) / dtAlt, 1);
+                    }
                 }
+                prevRelAlt = relAlt;
+                prevAltTime = startTime;
             }
 
             bool validGps = lat.HasValue && lon.HasValue &&
@@ -176,13 +203,13 @@ public sealed partial class SrtTelemetryParser
                     dist = Math.Round(HaversineMeters(homeLat.Value, homeLon.Value, lat!.Value, lon!.Value), 1);
                 }
 
-                if (!speed.HasValue && prevLat.HasValue && prevLon.HasValue && prevTime.HasValue)
+                if (!horizSpeed.HasValue && prevLat.HasValue && prevLon.HasValue && prevTime.HasValue)
                 {
                     var dtSec = (startTime - prevTime.Value).TotalSeconds;
                     if (dtSec > 0.05)
                     {
                         var stepMeters = HaversineMeters(prevLat.Value, prevLon.Value, lat!.Value, lon!.Value);
-                        speed = Math.Round(stepMeters / dtSec, 1);
+                        horizSpeed = Math.Round(stepMeters / dtSec, 1);
                     }
                 }
 
@@ -201,7 +228,8 @@ public sealed partial class SrtTelemetryParser
                 RelativeAltitudeMeters = relAlt,
                 AbsoluteAltitudeMeters = absAlt,
                 DistanceMeters = dist,
-                SpeedMps = speed,
+                SpeedMps = horizSpeed,
+                VerticalSpeedMps = vertSpeed,
                 Iso = iso,
                 Shutter = shutter,
                 FNumber = fnum,
@@ -211,6 +239,110 @@ public sealed partial class SrtTelemetryParser
         }
 
         return frames;
+    }
+
+    public (double Latitude, double Longitude)? TryExtractRepresentativeGpsFromFile(string? srtFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(srtFilePath) || !File.Exists(srtFilePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return TryExtractRepresentativeGpsFromLines(File.ReadLines(srtFilePath).Take(600));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public (double Latitude, double Longitude)? TryExtractRepresentativeGpsFromContent(string? srtContent)
+    {
+        if (string.IsNullOrWhiteSpace(srtContent))
+        {
+            return null;
+        }
+
+        return TryExtractRepresentativeGpsFromLines(EnumerateLines(srtContent).Take(600));
+    }
+
+    private static (double Latitude, double Longitude)? TryExtractRepresentativeGpsFromLines(IEnumerable<string> lines)
+    {
+        double? pendingLat = null;
+        double? pendingLon = null;
+
+        foreach (var rawLine in lines)
+        {
+            if (string.IsNullOrWhiteSpace(rawLine))
+            {
+                pendingLat = null;
+                pendingLon = null;
+                continue;
+            }
+
+            string cleaned = MarkupTagRegex().Replace(rawLine, " ");
+
+            double? lineLat = TryDouble(LatBracketRegex().Match(cleaned));
+            double? lineLon = TryDouble(LonBracketRegex().Match(cleaned));
+            if (lineLat.HasValue) pendingLat = lineLat;
+            if (lineLon.HasValue) pendingLon = lineLon;
+
+            if (pendingLat.HasValue && pendingLon.HasValue)
+            {
+                if (IsValidCoordinate(pendingLat.Value, pendingLon.Value))
+                {
+                    return (pendingLat.Value, pendingLon.Value);
+                }
+                pendingLat = null;
+                pendingLon = null;
+            }
+
+            var gpsMatch = ParenGpsRegex().Match(cleaned);
+            if (gpsMatch.Success)
+            {
+                var p1 = ParseNullableDouble(gpsMatch.Groups["p1"].Value);
+                var p2 = ParseNullableDouble(gpsMatch.Groups["p2"].Value);
+                if (p1.HasValue && p2.HasValue)
+                {
+                    (double lat, double lon) = Math.Abs(p1.Value) > 90.0 && Math.Abs(p2.Value) <= 90.0
+                        ? (p2.Value, p1.Value)
+                        : (p1.Value, p2.Value);
+
+                    if (IsValidCoordinate(lat, lon))
+                    {
+                        return (lat, lon);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> EnumerateLines(string content)
+    {
+        using var reader = new StringReader(content);
+        while (reader.ReadLine() is { } line)
+        {
+            yield return line;
+        }
+    }
+
+    private static bool IsValidCoordinate(double lat, double lon) =>
+        Math.Abs(lat) <= 90.0 &&
+        Math.Abs(lon) <= 180.0 &&
+        (Math.Abs(lat) > 0.0001 || Math.Abs(lon) > 0.0001);
+
+    private static double? ParseSpeedMatchMps(Match m)
+    {
+        if (!m.Success) return null;
+        var rawSpd = ParseNullableDouble(m.Groups["spd"].Value);
+        if (!rawSpd.HasValue) return null;
+
+        bool isKmh = m.Groups["unit"].Value.Equals("km/h", StringComparison.OrdinalIgnoreCase);
+        return isKmh ? Math.Round(rawSpd.Value / 3.6, 1) : rawSpd.Value;
     }
 
     public static TelemetryFrame? FindFrameAt(IReadOnlyList<TelemetryFrame> frames, TimeSpan position)
