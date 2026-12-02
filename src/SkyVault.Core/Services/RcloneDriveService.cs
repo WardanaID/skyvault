@@ -260,8 +260,8 @@ public sealed partial class RcloneDriveService
             Email = finalEmail,
             DisplayName = displayName,
             AuthProvider = "Rclone",
-            QuotaUsedBytes = quotaUsed,
-            QuotaTotalBytes = quotaTotal,
+            QuotaUsedBytes = Math.Max(0L, quotaUsed),
+            QuotaTotalBytes = Math.Max(0L, quotaTotal),
             RootFolderId = existing?.RootFolderId ?? string.Empty,
             RootFolderName = existing?.RootFolderName ?? defaultRootFolderName,
             IndexedClipCount = existing?.IndexedClipCount ?? 0,
@@ -278,15 +278,12 @@ public sealed partial class RcloneDriveService
     {
         if (!accountSnapshot.IsRcloneProvider) return (false, accountSnapshot.Email, accountSnapshot.DisplayName, accountSnapshot.QuotaUsedBytes, accountSnapshot.QuotaTotalBytes);
 
-        bool needsHeal = accountSnapshot.Email.StartsWith("drive_", StringComparison.OrdinalIgnoreCase) ||
-                         accountSnapshot.QuotaTotalBytes <= 0;
-        if (!needsHeal) return (false, accountSnapshot.Email, accountSnapshot.DisplayName, accountSnapshot.QuotaUsedBytes, accountSnapshot.QuotaTotalBytes);
-
         try
         {
             var (_, email, displayName, used, total) = await DriveResumableUploadEngine.FetchUserAboutWithRetryAsync(
                 (force, tokenCt) => GetValidAccessTokenAsync(accountSnapshot.AccountId, force, tokenCt),
-                ct).ConfigureAwait(false);
+                ct,
+                fallbackEmail: accountSnapshot.Email).ConfigureAwait(false);
 
             string resolvedEmail = !string.IsNullOrWhiteSpace(email) && !email.StartsWith("drive_", StringComparison.OrdinalIgnoreCase)
                 ? email
@@ -294,10 +291,13 @@ public sealed partial class RcloneDriveService
             string resolvedName = !string.IsNullOrWhiteSpace(displayName) && displayName != "Google Drive"
                 ? displayName
                 : accountSnapshot.DisplayName;
-            long resolvedUsed = used > 0 ? used : accountSnapshot.QuotaUsedBytes;
-            long resolvedTotal = total > 0 ? total : accountSnapshot.QuotaTotalBytes;
+            long resolvedUsed = used >= 0 ? used : accountSnapshot.QuotaUsedBytes;
+            long resolvedTotal = total >= 0 ? total : accountSnapshot.QuotaTotalBytes;
 
-            if (resolvedEmail != accountSnapshot.Email || resolvedTotal != accountSnapshot.QuotaTotalBytes || resolvedUsed != accountSnapshot.QuotaUsedBytes)
+            if (resolvedEmail != accountSnapshot.Email ||
+                resolvedName != accountSnapshot.DisplayName ||
+                resolvedTotal != accountSnapshot.QuotaTotalBytes ||
+                resolvedUsed != accountSnapshot.QuotaUsedBytes)
             {
                 var detached = new GoogleAccountProfile
                 {
@@ -434,8 +434,8 @@ public sealed partial class RcloneDriveService
             Email = syncRes.ResolvedEmail,
             DisplayName = syncRes.ResolvedDisplayName,
             AuthProvider = authProvider,
-            QuotaUsedBytes = syncRes.QuotaUsedBytes > 0 ? syncRes.QuotaUsedBytes : account.QuotaUsedBytes,
-            QuotaTotalBytes = syncRes.QuotaTotalBytes > 0 ? syncRes.QuotaTotalBytes : account.QuotaTotalBytes,
+            QuotaUsedBytes = syncRes.QuotaUsedBytes >= 0 ? syncRes.QuotaUsedBytes : account.QuotaUsedBytes,
+            QuotaTotalBytes = syncRes.QuotaTotalBytes >= 0 ? syncRes.QuotaTotalBytes : account.QuotaTotalBytes,
             RootFolderId = syncRes.RootFolderId,
             RootFolderName = rootFolderName,
             ChangePageToken = changeToken,

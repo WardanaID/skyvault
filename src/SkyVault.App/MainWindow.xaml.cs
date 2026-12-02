@@ -79,6 +79,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnRootNavLoaded(object sender, RoutedEventArgs e) => SyncPaneFooterLayout(RootNav.IsPaneOpen);
+    private void OnRootNavPaneOpening(NavigationView sender, object args) => SyncPaneFooterLayout(true);
+    private void OnRootNavPaneClosing(NavigationView sender, NavigationViewPaneClosingEventArgs args) => SyncPaneFooterLayout(false);
+    private void OnRootNavDisplayModeChanged(NavigationView sender, NavigationViewDisplayModeChangedEventArgs args) => SyncPaneFooterLayout(sender.IsPaneOpen);
+
+    private void SyncPaneFooterLayout(bool isPaneOpen)
+    {
+        ExpandedPaneFooterCard.Visibility = isPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        CollapsedPaneFooterButton.Visibility = isPaneOpen ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void OnSpeedPillClicked(object sender, RoutedEventArgs e) => NavigateByTag("transfers");
     private void OnAccountPillClicked(object sender, RoutedEventArgs e) => NavigateByTag("accounts");
     private async void OnOpenDiagnosticsLogClicked(object sender, RoutedEventArgs e) => await ShowDiagnosticsLogDialogAsync();

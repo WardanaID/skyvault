@@ -77,6 +77,9 @@ public sealed class LocalizationService : ObservableObject
 
         ["AccountsHeader"] = ("Akun Google Drive Multi-Vault", "Multi-Vault Google Drive Accounts"),
         ["AccountsSubtitle"] = ("SkyVault mencocokkan MD5 lintas seluruh akun di bawah agar tidak pernah terjadi upload ganda.", "SkyVault cross-checks MD5 checksums across all connected accounts to prevent duplicate uploads."),
+        ["AccountsQuotaLabel"] = ("Penyimpanan Google Drive", "Google Drive Storage"),
+        ["QuotaUsedOnly"] = ("{0} digunakan", "{0} used"),
+        ["QuotaRemainingShort"] = ("Sisa {0}", "{0} free"),
         ["BtnOAuthWizard"] = ("Kredensial OAuth", "OAuth Credentials"),
         ["BtnAddGoogleAccount"] = ("Tambah Akun Google", "Add Google Account"),
         ["BtnSetActiveTarget"] = ("Jadikan Target Upload", "Set Active Target"),
@@ -157,6 +160,7 @@ public sealed class LocalizationService : ObservableObject
     public string TransfersSpeedLimit => this["TransfersSpeedLimit"];
     public string AccountsHeader => this["AccountsHeader"];
     public string AccountsSubtitle => this["AccountsSubtitle"];
+    public string AccountsQuotaLabel => this["AccountsQuotaLabel"];
     public string BtnOAuthWizard => this["BtnOAuthWizard"];
     public string BtnAddGoogleAccount => this["BtnAddGoogleAccount"];
     public string SettingsHeader => this["SettingsHeader"];

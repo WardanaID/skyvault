@@ -94,13 +94,19 @@ public sealed class GoogleAuthService
         });
 
         var aboutReq = driveService.About.Get();
-        aboutReq.Fields = "user(permissionId, emailAddress, displayName), storageQuota(limit, usage)";
+        aboutReq.Fields = "user(permissionId, emailAddress, displayName), storageQuota(limit, usage, usageInDrive, usageInDriveTrash)";
         var about = await aboutReq.ExecuteAsync(cancellationToken);
 
         string emailAddr = about.User?.EmailAddress ?? tempSlotId;
         string accountIdResolved = !string.IsNullOrWhiteSpace(about.User?.PermissionId)
             ? about.User.PermissionId
             : emailAddr;
+
+        var (resolvedQuotaUsed, resolvedQuotaTotal) = GoogleAccountProfile.ResolveStorageQuota(
+            emailAddr,
+            about.StorageQuota?.Limit,
+            about.StorageQuota?.Usage,
+            about.StorageQuota?.UsageInDrive);
 
         string finalTokenDir = Path.Combine(_tokensBaseFolder, SanitizeFileName(accountIdResolved));
         if (!string.Equals(slotTokenDir, finalTokenDir, StringComparison.OrdinalIgnoreCase))
@@ -136,8 +142,8 @@ public sealed class GoogleAuthService
             Email = emailAddr,
             DisplayName = about.User?.DisplayName ?? emailAddr,
             AuthProvider = "CustomOAuth",
-            QuotaUsedBytes = about.StorageQuota?.Usage ?? 0,
-            QuotaTotalBytes = about.StorageQuota?.Limit ?? 0,
+            QuotaUsedBytes = resolvedQuotaUsed,
+            QuotaTotalBytes = resolvedQuotaTotal,
             RootFolderId = rootFolderId,
             RootFolderName = rootFolderName,
             IndexedClipCount = existing?.IndexedClipCount ?? 0,
@@ -174,6 +180,76 @@ public sealed class GoogleAuthService
         });
 
         return (service, credential);
+    }
+
+    public async Task<bool> TryRefreshAccountProfileAsync(
+        GoogleAccountProfile accountSnapshot,
+        CancellationToken cancellationToken = default)
+    {
+        if (accountSnapshot.IsRcloneProvider || !HasConfiguredCredentials())
+        {
+            return false;
+        }
+
+        string tokenDir = Path.Combine(_tokensBaseFolder, SanitizeFileName(accountSnapshot.AccountId));
+        if (!Directory.Exists(tokenDir) || Directory.GetFiles(tokenDir).Length == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var (service, _) = await CreateDriveClientAsync(accountSnapshot.AccountId, cancellationToken).ConfigureAwait(false);
+            using (service)
+            {
+                var aboutReq = service.About.Get();
+                aboutReq.Fields = "user(emailAddress, displayName), storageQuota(limit, usage, usageInDrive, usageInDriveTrash)";
+                var about = await aboutReq.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+
+                string resolvedEmail = !string.IsNullOrWhiteSpace(about.User?.EmailAddress)
+                    ? about.User.EmailAddress
+                    : accountSnapshot.Email;
+                string resolvedName = !string.IsNullOrWhiteSpace(about.User?.DisplayName)
+                    ? about.User.DisplayName
+                    : accountSnapshot.DisplayName;
+
+                var (resolvedUsed, resolvedTotal) = GoogleAccountProfile.ResolveStorageQuota(
+                    resolvedEmail,
+                    about.StorageQuota?.Limit,
+                    about.StorageQuota?.Usage,
+                    about.StorageQuota?.UsageInDrive);
+
+                if (resolvedEmail != accountSnapshot.Email ||
+                    resolvedName != accountSnapshot.DisplayName ||
+                    resolvedUsed != accountSnapshot.QuotaUsedBytes ||
+                    resolvedTotal != accountSnapshot.QuotaTotalBytes)
+                {
+                    var detached = new GoogleAccountProfile
+                    {
+                        AccountId = accountSnapshot.AccountId,
+                        Email = resolvedEmail,
+                        DisplayName = resolvedName,
+                        AuthProvider = accountSnapshot.AuthProvider,
+                        QuotaUsedBytes = resolvedUsed,
+                        QuotaTotalBytes = resolvedTotal,
+                        RootFolderId = accountSnapshot.RootFolderId,
+                        RootFolderName = accountSnapshot.RootFolderName,
+                        ChangePageToken = accountSnapshot.ChangePageToken,
+                        LastSyncedUtc = accountSnapshot.LastSyncedUtc,
+                        IndexedClipCount = accountSnapshot.IndexedClipCount,
+                        IsActiveUploadTarget = accountSnapshot.IsActiveUploadTarget
+                    };
+                    await _database.UpsertAccountAsync(detached).ConfigureAwait(false);
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore offline startup or expired custom credentials
+        }
+
+        return false;
     }
 
     public static async Task<string> EnsureRootFolderAsync(

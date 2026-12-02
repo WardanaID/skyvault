@@ -280,6 +280,7 @@ public sealed partial class DriveExplorerPage : Page
             _ = Task.Run(async () =>
             {
                 await ViewModel.SyncCloudIndexForAccountAsync(acc).ConfigureAwait(false);
+                ViewModel.RunOnUi(RefreshAccountComboLabels);
                 await ViewModel.ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
             });
             ViewModel.RaiseToast($"{fileName} berhasil di-upload ke /{targetFolder}.");
@@ -438,5 +439,16 @@ public sealed partial class DriveExplorerPage : Page
     {
         ExplorerBusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ExplorerBusyText.Text = message;
+    }
+
+    private void RefreshAccountComboLabels()
+    {
+        foreach (var item in ExplorerAccountCombo.Items)
+        {
+            if (item is ComboBoxItem cbi && cbi.Tag is GoogleAccountProfile acc)
+            {
+                cbi.Content = $"{acc.Email} ({acc.FormattedQuotaSummary})";
+            }
+        }
     }
 }

@@ -56,7 +56,23 @@ public sealed partial class MainViewModel : ObservableObject
     private AppSettingsModel _settings = new();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountQuotaBarVisibility))]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountCompactInitials))]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountTooltipText))]
     private GoogleAccountProfile? _activeTargetAccount;
+
+    private System.ComponentModel.PropertyChangedEventHandler? _activeAccountPropHandler;
+
+    public Visibility ActiveAccountQuotaBarVisibility =>
+        ActiveTargetAccount is { HasQuotaLimit: true } ? Visibility.Visible : Visibility.Collapsed;
+
+    public string ActiveAccountCompactInitials =>
+        ActiveTargetAccount?.Initials ?? "G";
+
+    public string ActiveAccountTooltipText =>
+        ActiveTargetAccount is { } acc
+            ? $"{Loc.ActiveUploadTarget}: {acc.Email}\n{acc.FormattedQuotaSummary}\n{Loc["StagingBuffer"]}: {StagingSummaryText}"
+            : $"{Loc.ActiveUploadTarget}: Hubungkan Google Drive\n{Loc["StagingBuffer"]}: {StagingSummaryText}";
 
     [ObservableProperty]
     private RemovableDriveSummary? _primarySdCard;
@@ -139,6 +155,7 @@ public sealed partial class MainViewModel : ObservableObject
     private int _stagingClipCount;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountTooltipText))]
     private string _stagingSummaryText = "0 file (0 B)";
 
     // Floating Always-On-Top Bottom-Right Upload Progress Card state
@@ -213,6 +230,14 @@ public sealed partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(QueueBadgeOpacity));
         };
         FailedJobs.CollectionChanged += (_, _) => OnPropertyChanged(nameof(RetryFailedJobsVisibility));
+        Loc.PropertyChanged += (_, _) =>
+        {
+            RunOnUi(() =>
+            {
+                foreach (var acc in Accounts) acc.NotifyLocalizationChanged();
+                OnPropertyChanged(nameof(ActiveAccountTooltipText));
+            });
+        };
 
         HashService = new StreamingHashService(Database);
         Scanner = new DroneMediaScanner();
@@ -368,16 +393,44 @@ public sealed partial class MainViewModel : ObservableObject
         });
     }
 
-    private async Task HealAccountsMetadataInBackgroundAsync(List<GoogleAccountProfile> initialSnapshots)
+    partial void OnActiveTargetAccountChanged(GoogleAccountProfile? oldValue, GoogleAccountProfile? newValue)
     {
-        bool anyHealed = false;
-        foreach (var snap in initialSnapshots.Where(a => a.IsRcloneProvider))
+        if (oldValue is not null && _activeAccountPropHandler is not null)
         {
-            var (updated, _, _, _, _) = await RcloneService.TryHealAccountProfileAsync(snap).ConfigureAwait(false);
-            if (updated) anyHealed = true;
+            oldValue.PropertyChanged -= _activeAccountPropHandler;
         }
 
-        if (anyHealed)
+        if (newValue is not null)
+        {
+            _activeAccountPropHandler ??= (_, _) =>
+            {
+                OnPropertyChanged(nameof(ActiveAccountQuotaBarVisibility));
+                OnPropertyChanged(nameof(ActiveAccountCompactInitials));
+                OnPropertyChanged(nameof(ActiveAccountTooltipText));
+            };
+            newValue.PropertyChanged += _activeAccountPropHandler;
+        }
+    }
+
+    private async Task HealAccountsMetadataInBackgroundAsync(List<GoogleAccountProfile>? initialSnapshots = null)
+    {
+        var snapshots = initialSnapshots ?? await Database.GetAccountsAsync().ConfigureAwait(false);
+        bool anyUpdated = false;
+        foreach (var snap in snapshots)
+        {
+            if (snap.IsRcloneProvider)
+            {
+                var (updated, _, _, _, _) = await RcloneService.TryHealAccountProfileAsync(snap).ConfigureAwait(false);
+                if (updated) anyUpdated = true;
+            }
+            else
+            {
+                bool updated = await AuthService.TryRefreshAccountProfileAsync(snap).ConfigureAwait(false);
+                if (updated) anyUpdated = true;
+            }
+        }
+
+        if (anyUpdated)
         {
             await ReloadAccountsAsync().ConfigureAwait(false);
         }
@@ -1557,6 +1610,7 @@ public sealed partial class MainViewModel : ObservableObject
                         {
                             targetAcc.IndexedClipCount++;
                         }
+                        targetAcc.QuotaUsedBytes += cloudRecord.SizeBytes;
 
                         FootageComparisonEngine.UpdateRemovableDriveMetrics(RemovableDrives, _masterCatalog);
                         AllCount = _masterCatalog.Count;
@@ -1661,6 +1715,7 @@ public sealed partial class MainViewModel : ObservableObject
                 TrayService.ShowNotification(
                     "Sinkronisasi Google Drive Selesai",
                     $"Seluruh {finishedCount} klip footage telah ter-upload dan terverifikasi MD5 100%.");
+                _ = Task.Run(() => HealAccountsMetadataInBackgroundAsync());
             }
         }
         catch (OperationCanceledException)
@@ -1768,12 +1823,14 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (!string.IsNullOrWhiteSpace(res.ResolvedEmail)) account.Email = res.ResolvedEmail;
             if (!string.IsNullOrWhiteSpace(res.ResolvedDisplayName)) account.DisplayName = res.ResolvedDisplayName;
-            if (res.QuotaUsedBytes > 0) account.QuotaUsedBytes = res.QuotaUsedBytes;
-            if (res.QuotaTotalBytes > 0) account.QuotaTotalBytes = res.QuotaTotalBytes;
+            if (res.QuotaUsedBytes >= 0) account.QuotaUsedBytes = res.QuotaUsedBytes;
+            if (res.QuotaTotalBytes >= 0) account.QuotaTotalBytes = res.QuotaTotalBytes;
             if (!string.IsNullOrWhiteSpace(res.RootFolderId)) account.RootFolderId = res.RootFolderId;
             account.IndexedClipCount = res.IndexedClipCount;
             account.LastSyncedUtc = res.SyncedUtc;
             OnPropertyChanged(nameof(ActiveTargetAccount));
+            OnPropertyChanged(nameof(ActiveAccountQuotaBarVisibility));
+            OnPropertyChanged(nameof(ActiveAccountTooltipText));
         });
 
         return res.IndexedClipCount;

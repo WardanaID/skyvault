@@ -471,7 +471,7 @@ public sealed class DriveResumableUploadEngine
     {
         statusProgress?.Report("Memeriksa profil & kuota Google Drive...");
         var (permId, email, displayName, quotaUsed, quotaTotal) =
-            await FetchUserAboutWithRetryAsync(accessTokenProvider, ct).ConfigureAwait(false);
+            await FetchUserAboutWithRetryAsync(accessTokenProvider, ct, fallbackEmail: currentEmail).ConfigureAwait(false);
         _ = permId;
 
         string resolvedEmail = !string.IsNullOrWhiteSpace(email) && !email.StartsWith("drive_", StringComparison.OrdinalIgnoreCase)
@@ -655,9 +655,10 @@ public sealed class DriveResumableUploadEngine
 
     public static async Task<(string PermissionId, string Email, string DisplayName, long QuotaUsed, long QuotaTotal)> FetchUserAboutWithRetryAsync(
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? fallbackEmail = null)
     {
-        const string aboutUrl = "https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress,displayName),storageQuota(limit,usage)";
+        const string aboutUrl = "https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress,displayName),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)";
         using var resp = await SendDriveApiWithRetryAsync(
             token => new HttpRequestMessage(HttpMethod.Get, aboutUrl)
             {
@@ -672,17 +673,25 @@ public sealed class DriveResumableUploadEngine
         if (!resp.IsSuccessStatusCode)
         {
             string fallbackId = Guid.NewGuid().ToString("N")[..10];
-            return (fallbackId, $"drive_{fallbackId}@google.com", "Google Drive", 0, 0);
+            return (fallbackId, $"drive_{fallbackId}@google.com", "Google Drive", -1L, -1L);
         }
 
         string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return ParseUserAboutJson(json, fallbackEmail);
+    }
+
+    public static (string PermissionId, string Email, string DisplayName, long QuotaUsed, long QuotaTotal) ParseUserAboutJson(
+        string json,
+        string? fallbackEmail = null)
+    {
         using var doc = JsonDocument.Parse(json);
 
         string permId = Guid.NewGuid().ToString("N")[..10];
         string email = string.Empty;
         string name = "Google Drive";
-        long used = 0;
-        long limit = 0;
+        long? rawLimit = null;
+        long? rawUsage = null;
+        long? rawUsageInDrive = null;
 
         if (doc.RootElement.TryGetProperty("user", out var uEl))
         {
@@ -696,13 +705,22 @@ public sealed class DriveResumableUploadEngine
 
         if (doc.RootElement.TryGetProperty("storageQuota", out var qEl))
         {
-            if (qEl.TryGetProperty("usage", out var usEl) && long.TryParse(usEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var uv))
-                used = uv;
             if (qEl.TryGetProperty("limit", out var lmEl) && long.TryParse(lmEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var lv))
-                limit = lv;
+                rawLimit = lv;
+            if (qEl.TryGetProperty("usage", out var usEl) && long.TryParse(usEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var uv))
+                rawUsage = uv;
+            if (qEl.TryGetProperty("usageInDrive", out var uidEl) && long.TryParse(uidEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var uidv))
+                rawUsageInDrive = uidv;
         }
 
-        return (permId, email, name, used, limit);
+        string effectiveEmailForQuota = !string.IsNullOrWhiteSpace(email) ? email : (fallbackEmail ?? string.Empty);
+        var (resolvedUsed, resolvedTotal) = GoogleAccountProfile.ResolveStorageQuota(
+            effectiveEmailForQuota,
+            rawLimit,
+            rawUsage,
+            rawUsageInDrive);
+
+        return (permId, email, name, resolvedUsed, resolvedTotal);
     }
 
     private async Task<string> EnsureRootFolderIdAsync(

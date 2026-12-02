@@ -304,4 +304,101 @@ public sealed class RcloneDriveServiceTests
             try { if (File.Exists(tempDb)) File.Delete(tempDb); } catch { }
         }
     }
+
+    [Fact]
+    public async Task ParseUserAboutJson_UsesIndividualDriveUsageForWorkspacePool_AndComputesRemainingForPersonalGmail()
+    {
+        SkyVault.Core.Localization.LocalizationService.Instance.LanguageCode = "id-ID";
+
+        // 1. Google Workspace for Education Pooled Storage (100 TB org pool, 22.45 TB org used, 217.34 GB personal Drive used)
+        const string workspaceAboutJson = """
+            {
+              "user": {
+                "permissionId": "05901115638144873360",
+                "emailAddress": "agungwardana@ubb.ac.id",
+                "displayName": "Agung Wardana"
+              },
+              "storageQuota": {
+                "limit": "109951162777600",
+                "usage": "24684036043571",
+                "usageInDrive": "233367044915",
+                "usageInDriveTrash": "0"
+              }
+            }
+            """;
+
+        var (_, wsEmail, _, wsUsed, wsTotal) = DriveResumableUploadEngine.ParseUserAboutJson(workspaceAboutJson);
+        Assert.Equal("agungwardana@ubb.ac.id", wsEmail);
+        Assert.Equal(233_367_044_915L, wsUsed);
+        Assert.Equal(0L, wsTotal);
+
+        var wsProfile = new SkyVault.Core.Models.GoogleAccountProfile
+        {
+            AccountId = "sv_05901115638144873360",
+            Email = wsEmail,
+            QuotaUsedBytes = wsUsed,
+            QuotaTotalBytes = wsTotal
+        };
+        Assert.False(wsProfile.HasQuotaLimit);
+        Assert.Contains("217", wsProfile.FormattedQuotaSummary);
+        Assert.Contains("GB digunakan", wsProfile.FormattedQuotaSummary);
+        Assert.DoesNotContain("100", wsProfile.FormattedQuotaSummary);
+        Assert.DoesNotContain("TB", wsProfile.FormattedQuotaSummary);
+
+        // 2. Personal Consumer Gmail (15 GB limit, 5 GB used -> 10 GB remaining)
+        const string gmailAboutJson = """
+            {
+              "user": {
+                "permissionId": "9988776655",
+                "emailAddress": "warda@gmail.com",
+                "displayName": "Warda"
+              },
+              "storageQuota": {
+                "limit": "16106127360",
+                "usage": "5368709120",
+                "usageInDrive": "4294967296",
+                "usageInDriveTrash": "0"
+              }
+            }
+            """;
+
+        var (_, gmEmail, _, gmUsed, gmTotal) = DriveResumableUploadEngine.ParseUserAboutJson(gmailAboutJson);
+        var gmProfile = new SkyVault.Core.Models.GoogleAccountProfile
+        {
+            AccountId = "sv_9988776655",
+            Email = gmEmail,
+            QuotaUsedBytes = gmUsed,
+            QuotaTotalBytes = gmTotal
+        };
+        Assert.True(gmProfile.HasQuotaLimit);
+        Assert.Equal(10_737_418_240L, gmProfile.QuotaFreeBytes);
+        Assert.Contains("Sisa", gmProfile.FormattedQuotaSummary);
+
+        // 3. Stale 100 TB row in SQLite for Workspace email is normalized on GetAccountsAsync()
+        string tempDb = Path.Combine(Path.GetTempPath(), $"skyvault_quota_{Guid.NewGuid():N}.db");
+        try
+        {
+            var db = new SkyVault.Core.Data.SkyVaultDatabase(tempDb);
+            await db.InitializeAsync();
+            await db.UpsertAccountAsync(new SkyVault.Core.Models.GoogleAccountProfile
+            {
+                AccountId = "sv_ubb",
+                Email = "agungwardana@ubb.ac.id",
+                DisplayName = "Agung Wardana",
+                AuthProvider = "Rclone",
+                QuotaUsedBytes = 233_367_044_915L,
+                QuotaTotalBytes = 109_951_162_777_600L,
+                IsActiveUploadTarget = true
+            });
+
+            var loaded = Assert.Single(await db.GetAccountsAsync());
+            Assert.Equal(0L, loaded.QuotaTotalBytes);
+            Assert.False(loaded.HasQuotaLimit);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(tempDb)) File.Delete(tempDb); } catch { }
+        }
+    }
 }

@@ -161,13 +161,16 @@
 
                                 <StackPanel Spacing="6">
                                     <Grid>
-                                        <TextBlock Text="Penggunaan Kuota Google Drive" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                        <TextBlock Text="Penyimpanan Google Drive" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                                         <TextBlock HorizontalAlignment="Right"
                                                    Text="{x:Bind FormattedQuotaSummary, Mode=OneWay}"
                                                    FontSize="12"
                                                    FontWeight="SemiBold" />
                                     </Grid>
-                                    <ProgressBar Value="{x:Bind QuotaPercent, Mode=OneWay}" Maximum="100" Height="7" />
+                                    <ProgressBar Value="{x:Bind QuotaPercent, Mode=OneWay}"
+                                                 Maximum="100"
+                                                 Height="7"
+                                                 Visibility="{x:Bind HasQuotaLimit, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
 
                                 <Grid>

@@ -257,12 +257,16 @@ public partial class GoogleAccountProfile : ObservableObject
     public string ProviderBadgeText => IsRcloneProvider ? "1-Klik Terverifikasi" : "OAuth Kustom";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasQuotaLimit))]
+    [NotifyPropertyChangedFor(nameof(QuotaFreeBytes))]
     [NotifyPropertyChangedFor(nameof(QuotaPercent))]
     [NotifyPropertyChangedFor(nameof(IsNearFull))]
     [NotifyPropertyChangedFor(nameof(FormattedQuotaSummary))]
     private long _quotaUsedBytes;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasQuotaLimit))]
+    [NotifyPropertyChangedFor(nameof(QuotaFreeBytes))]
     [NotifyPropertyChangedFor(nameof(QuotaPercent))]
     [NotifyPropertyChangedFor(nameof(IsNearFull))]
     [NotifyPropertyChangedFor(nameof(FormattedQuotaSummary))]
@@ -285,15 +289,77 @@ public partial class GoogleAccountProfile : ObservableObject
     [ObservableProperty]
     private bool _isActiveUploadTarget;
 
+    public bool HasQuotaLimit => QuotaTotalBytes > 0;
+
+    public long QuotaFreeBytes => QuotaTotalBytes > 0
+        ? Math.Max(0L, QuotaTotalBytes - QuotaUsedBytes)
+        : 0L;
+
     public double QuotaPercent => QuotaTotalBytes > 0
         ? Math.Clamp((QuotaUsedBytes * 100.0) / QuotaTotalBytes, 0.0, 100.0)
         : 0.0;
 
-    public bool IsNearFull => QuotaPercent >= 90.0;
+    public bool IsNearFull => HasQuotaLimit && QuotaPercent >= 90.0;
 
-    public string FormattedQuotaSummary => QuotaTotalBytes > 0
-        ? $"{UnifiedFootageItem.FormatBytes(QuotaUsedBytes)} / {UnifiedFootageItem.FormatBytes(QuotaTotalBytes)} ({QuotaPercent:0}%)"
-        : UnifiedFootageItem.FormatBytes(QuotaUsedBytes);
+    public string FormattedQuotaSummary
+    {
+        get
+        {
+            var loc = SkyVault.Core.Localization.LocalizationService.Instance;
+            string usedStr = UnifiedFootageItem.FormatBytes(QuotaUsedBytes);
+            if (QuotaTotalBytes > 0)
+            {
+                string totalStr = UnifiedFootageItem.FormatBytes(QuotaTotalBytes);
+                string freeStr = string.Format(loc["QuotaRemainingShort"], UnifiedFootageItem.FormatBytes(QuotaFreeBytes));
+                return $"{usedStr} / {totalStr} • {freeStr}";
+            }
+
+            return string.Format(loc["QuotaUsedOnly"], usedStr);
+        }
+    }
+
+    public void NotifyLocalizationChanged()
+    {
+        OnPropertyChanged(nameof(FormattedQuotaSummary));
+    }
+
+    /// <summary>
+    /// Resolves accurate per-account storage metrics from Google Drive v3 <c>about.storageQuota</c>.
+    /// Personal consumer accounts (@gmail.com / @googlemail.com) have an individual <c>limit</c> and <c>usage</c>,
+    /// allowing exact remaining space calculation. Organization / Google Workspace pooled accounts report
+    /// organization-wide <c>limit</c> and <c>usage</c>, while <c>usageInDrive</c> reflects the individual user's own Drive storage;
+    /// for those accounts <c>QuotaTotalBytes</c> is set to 0 so only actual personal Drive usage is displayed.
+    /// </summary>
+    public static (long QuotaUsedBytes, long QuotaTotalBytes) ResolveStorageQuota(
+        string? email,
+        long? rawLimit,
+        long? rawTotalUsage,
+        long? rawUsageInDrive)
+    {
+        if (IsConsumerPersonalGoogleEmail(email))
+        {
+            long personalUsed = Math.Max(0L, rawTotalUsage ?? rawUsageInDrive ?? 0L);
+            long personalLimit = Math.Max(0L, rawLimit ?? 0L);
+            return (personalUsed, personalLimit);
+        }
+
+        // Organization / Workspace account (or unresolved placeholder):
+        // storageQuota.usage & storageQuota.limit represent organization-wide pooled storage,
+        // whereas storageQuota.usageInDrive represents the authenticated user's own Drive usage.
+        long userDriveUsed = Math.Max(0L, rawUsageInDrive ?? rawTotalUsage ?? 0L);
+        return (userDriveUsed, 0L);
+    }
+
+    public static bool IsConsumerPersonalGoogleEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return false;
+        int atIdx = email.LastIndexOf('@');
+        if (atIdx < 0 || atIdx >= email.Length - 1) return false;
+
+        string domain = email[(atIdx + 1)..].Trim();
+        return domain.Equals("gmail.com", StringComparison.OrdinalIgnoreCase) ||
+               domain.Equals("googlemail.com", StringComparison.OrdinalIgnoreCase);
+    }
 
     public string Initials => !string.IsNullOrWhiteSpace(DisplayName)
         ? DisplayName[..1].ToUpperInvariant()

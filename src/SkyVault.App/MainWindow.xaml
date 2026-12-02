@@ -111,7 +111,12 @@
                         IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="False"
                         PaneDisplayMode="Left"
+                        CompactPaneLength="48"
                         OpenPaneLength="248"
+                        Loaded="OnRootNavLoaded"
+                        PaneOpening="OnRootNavPaneOpening"
+                        PaneClosing="OnRootNavPaneClosing"
+                        DisplayModeChanged="OnRootNavDisplayModeChanged"
                         SelectionChanged="OnNavSelectionChanged">
 
             <NavigationView.MenuItems>
@@ -155,38 +160,77 @@
             </NavigationView.MenuItems>
 
             <NavigationView.PaneFooter>
-                <Border Background="{ThemeResource VaultElevatedCardBrush}"
-                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Margin="12,4,12,4"
-                        Padding="12,10">
-                    <StackPanel Spacing="5">
-                        <TextBlock Text="{x:Bind ViewModel.Loc.ActiveUploadTarget, Mode=OneWay}"
-                                   FontSize="10"
-                                   FontWeight="Bold"
-                                   Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-                        <TextBlock Text="{x:Bind ViewModel.ActiveTargetAccount.Email, Mode=OneWay, FallbackValue='Hubungkan Google Drive'}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" />
-                        <ProgressBar Value="{x:Bind ViewModel.ActiveTargetAccount.QuotaPercent, Mode=OneWay, FallbackValue=0}"
-                                     Maximum="100"
-                                     Height="5" />
-                        <TextBlock Text="{x:Bind ViewModel.ActiveTargetAccount.FormattedQuotaSummary, Mode=OneWay, FallbackValue='0 B / 0 B'}"
-                                   FontSize="11"
-                                   Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-
-                        <MenuFlyoutSeparator Margin="0,4" />
-
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <ic:VaultIcon Symbol="Flash" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
-                            <TextBlock Text="{x:Bind ViewModel.StagingSummaryText, Mode=OneWay}"
-                                       FontSize="11"
+                <Grid>
+                    <!-- Expanded Pane Account & Staging Card -->
+                    <Border x:Name="ExpandedPaneFooterCard"
+                            Width="224"
+                            HorizontalAlignment="Left"
+                            Background="{ThemeResource VaultElevatedCardBrush}"
+                            BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Margin="12,4,12,4"
+                            Padding="12,10"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.ActiveAccountTooltipText, Mode=OneWay}">
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.ActiveUploadTarget, Mode=OneWay}"
+                                       FontSize="10"
+                                       FontWeight="Bold"
                                        Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.ActiveTargetAccount.Email, Mode=OneWay, FallbackValue='Hubungkan Google Drive'}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <ProgressBar Value="{x:Bind ViewModel.ActiveTargetAccount.QuotaPercent, Mode=OneWay, FallbackValue=0}"
+                                         Maximum="100"
+                                         Height="5"
+                                         Visibility="{x:Bind ViewModel.ActiveAccountQuotaBarVisibility, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ViewModel.ActiveTargetAccount.FormattedQuotaSummary, Mode=OneWay, FallbackValue='0 B digunakan'}"
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+
+                            <MenuFlyoutSeparator Margin="0,4" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ic:VaultIcon Symbol="Flash" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.StagingSummaryText, Mode=OneWay}"
+                                           FontSize="11"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                            </StackPanel>
                         </StackPanel>
-                    </StackPanel>
-                </Border>
+                    </Border>
+
+                    <!-- Collapsed Rail Compact Account Indicator -->
+                    <Button x:Name="CollapsedPaneFooterButton"
+                            Visibility="Collapsed"
+                            Width="40"
+                            Height="36"
+                            Margin="4,2"
+                            Padding="0"
+                            HorizontalAlignment="Center"
+                            CornerRadius="8"
+                            Background="{ThemeResource VaultElevatedCardBrush}"
+                            BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                            BorderThickness="1"
+                            Click="OnAccountPillClicked"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.ActiveAccountTooltipText, Mode=OneWay}">
+                        <Border Width="22"
+                                Height="22"
+                                CornerRadius="11"
+                                Background="{ThemeResource VaultAccentStrongBrush}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind ViewModel.ActiveAccountCompactInitials, Mode=OneWay}"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="White"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                    </Button>
+                </Grid>
             </NavigationView.PaneFooter>
 
             <NavigationView.FooterMenuItems>

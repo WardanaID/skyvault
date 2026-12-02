@@ -206,8 +206,10 @@ public sealed class SkyVaultDatabase
             Email = r.Email,
             DisplayName = r.DisplayName,
             AuthProvider = string.IsNullOrWhiteSpace(r.AuthProvider) ? "CustomOAuth" : r.AuthProvider,
-            QuotaUsedBytes = r.QuotaUsedBytes,
-            QuotaTotalBytes = r.QuotaTotalBytes,
+            QuotaUsedBytes = Math.Max(0L, r.QuotaUsedBytes),
+            QuotaTotalBytes = GoogleAccountProfile.IsConsumerPersonalGoogleEmail(r.Email)
+                ? Math.Max(0L, r.QuotaTotalBytes)
+                : 0L,
             RootFolderId = r.RootFolderId,
             RootFolderName = r.RootFolderName,
             ChangePageToken = r.ChangePageToken,
