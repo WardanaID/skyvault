@@ -507,7 +507,15 @@ public sealed partial class RcloneDriveService
                 MimeType = entry.MimeType,
                 SizeBytes = entry.Size,
                 Md5Checksum = entry.Md5,
-                CaptureTimeUtc = entry.ModUtc,
+                CaptureTimeUtc = FootageTimestampResolver.ResolveCloudCaptureTimeUtc(
+                    entry.Name,
+                    entry.RelFolder,
+                    appPropCaptureLocal: null,
+                    appPropCaptureUtc: null,
+                    exifImageTime: null,
+                    driveModifiedUtc: entry.ModUtc,
+                    driveCreatedUtc: null,
+                    persistedCaptureUtc: null),
                 WebViewLink = CloudStreamService.IsRealGoogleDriveFileId(entry.Id) ? $"https://drive.google.com/file/d/{entry.Id}/view" : null,
                 HasCompanionSrt = srtKeys.Contains($"{entry.RelFolder}::{baseName}"),
                 IsTrashed = false

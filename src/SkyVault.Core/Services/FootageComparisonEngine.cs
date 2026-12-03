@@ -55,6 +55,11 @@ public sealed class FootageComparisonEngine
 
             if (matchedCloud is not null)
             {
+                DateTime mergedCaptureLocal = FootageTimestampResolver.MergeLocalAndCloudCaptureTimeLocal(
+                    local.CaptureTimeLocal,
+                    matchedCloud,
+                    local.CompanionSrtPath);
+
                 unified.Add(new UnifiedFootageItem
                 {
                     UniqueKey = $"BOTH::{local.PrimaryFilePath}::{matchedCloud.DriveFileId}",
@@ -62,7 +67,7 @@ public sealed class FootageComparisonEngine
                     BaseName = local.BaseName,
                     MediaType = local.MediaType,
                     SizeBytes = local.SizeBytes,
-                    CaptureTimeLocal = local.CaptureTimeLocal,
+                    CaptureTimeLocal = mergedCaptureLocal,
                     Md5Checksum = normalizedMd5,
                     LocalFilePath = local.PrimaryFilePath,
                     LocalDriveRoot = local.SourceRoot,
@@ -128,6 +133,8 @@ public sealed class FootageComparisonEngine
         {
             if (matchedCloudIds.Contains(cf.DriveFileId)) continue;
 
+            DateTime cloudCaptureLocal = FootageTimestampResolver.HealCloudRecordCaptureTimeUtc(cf).ToLocalTime();
+
             unified.Add(new UnifiedFootageItem
             {
                 UniqueKey = $"CLOUD::{cf.DriveFileId}",
@@ -135,7 +142,7 @@ public sealed class FootageComparisonEngine
                 BaseName = Path.GetFileNameWithoutExtension(cf.Name),
                 MediaType = ClassifyCloudMediaType(cf.Name, cf.MimeType),
                 SizeBytes = cf.SizeBytes,
-                CaptureTimeLocal = cf.CaptureTimeUtc.ToLocalTime(),
+                CaptureTimeLocal = cloudCaptureLocal,
                 Md5Checksum = cf.Md5Checksum.ToLowerInvariant(),
                 CloudFileId = cf.DriveFileId,
                 CloudAccountId = cf.AccountId,

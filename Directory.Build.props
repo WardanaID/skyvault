@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Company>Wardana Dev Apps</Company>
     <Authors>Wardana Dev Apps</Authors>
     <Product>SkyVault</Product>

@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET 9 SDK
         uses: actions/setup-dotnet@v4
@@ -108,10 +110,28 @@ jobs:
           path: artifacts/SkyVault-win-x64-portable.zip
           retention-days: 30
 
+      - name: Prepare Release Notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          git fetch --tags --force
+          $tagName = "${{ github.ref_name }}"
+          $tagBody = (git tag -l --format="%(contents)" "$tagName" | Out-String).Trim()
+          if ([string]::IsNullOrWhiteSpace($tagBody) -or $tagBody -eq "SkyVault $tagName" -or $tagBody -eq $tagName) {
+            $prevTag = (git tag --sort=-version:refname | Where-Object { $_ -ne $tagName } | Select-Object -First 1)
+            $range = if ($prevTag) { "$prevTag..$tagName" } else { $tagName }
+            $commits = git log $range --no-merges --pretty=format:"- %s (%h)"
+            $tagBody = "## Perubahan pada SkyVault $tagName`n`n" + ($commits -join "`n")
+          }
+          $tagBody | Set-Content -Path "artifacts/release-notes.md" -Encoding UTF8
+          Get-Content "artifacts/release-notes.md"
+
       - name: Publish GitHub Release (Installer .exe + Portable .zip + SHA256SUMS) on Version Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: SkyVault ${{ github.ref_name }}
+          body_path: artifacts/release-notes.md
           files: |
             artifacts/SkyVault-Setup-win-x64.exe
             artifacts/SkyVault-win-x64-portable.zip

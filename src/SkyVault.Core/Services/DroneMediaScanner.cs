@@ -1,10 +1,8 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
 
-public sealed partial class DroneMediaScanner
+public sealed class DroneMediaScanner
 {
     private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -33,9 +31,6 @@ public sealed partial class DroneMediaScanner
         "Program Files (x86)", "ProgramData", "AppData", "node_modules", ".git", ".vs",
         "AUXF", "MISC", "Alarms", "Audiobooks", "Notifications", "Podcasts", "Ringtones", "Music"
     };
-
-    [GeneratedRegex(@"(?:DJI_|PTSC_|ATOM_|VID_|IMG_|GX|GOPR)?(?<dt>20\d{2}[01]\d[0-3]\d[_-]?\d{6})", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
-    private static partial Regex DroneTimestampRegex();
 
     public List<RemovableDriveSummary> GetDetectedRemovableDrives()
     {
@@ -227,7 +222,7 @@ public sealed partial class DroneMediaScanner
                         MediaType = mediaType,
                         SizeBytes = info.Length,
                         LastWriteUtcTicks = info.LastWriteUtcTicksSafe(),
-                        CaptureTimeLocal = ExtractCaptureTimeLocal(info),
+                        CaptureTimeLocal = ExtractCaptureTimeLocal(info, srt?.FullName),
                         CompanionSrtPath = srt?.FullName,
                         CompanionSrtBytes = srt?.Length ?? 0,
                         CompanionProxyPath = proxy?.FullName,
@@ -302,27 +297,8 @@ public sealed partial class DroneMediaScanner
         }
     }
 
-    public static DateTime ExtractCaptureTimeLocal(FileInfo fileInfo)
-    {
-        var match = DroneTimestampRegex().Match(fileInfo.Name);
-        if (match.Success)
-        {
-            var raw = match.Groups["dt"].Value.Replace("_", "").Replace("-", "");
-            if (DateTime.TryParseExact(
-                    raw,
-                    "yyyyMMddHHmmss",
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeLocal,
-                    out var parsed))
-            {
-                return parsed;
-            }
-        }
-
-        var writeTime = fileInfo.LastWriteTime;
-        var createTime = fileInfo.CreationTime;
-        return (createTime > new DateTime(2010, 1, 1) && createTime < writeTime) ? createTime : writeTime;
-    }
+    public static DateTime ExtractCaptureTimeLocal(FileInfo fileInfo, string? companionSrtPath = null)
+        => FootageTimestampResolver.ExtractLocalFileCaptureTime(fileInfo, companionSrtPath);
 
     private static string SafeGet(Func<string> getter, string fallback)
     {

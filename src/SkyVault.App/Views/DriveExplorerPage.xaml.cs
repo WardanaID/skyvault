@@ -268,7 +268,7 @@ public sealed partial class DriveExplorerPage : Page
                     acc.RootFolderName,
                     acc.AuthProvider,
                     string.Empty,
-                    DateTime.Now,
+                    SkyVault.Core.Services.DroneMediaScanner.ExtractCaptureTimeLocal(new FileInfo(localFile)),
                     null);
                 await Task.Run(() => ViewModel.DriveSyncService.UploadJobResumableAsync(
                     input,

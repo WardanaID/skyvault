@@ -1,6 +1,8 @@
+using System.Globalization;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using SkyVault.Core.Models;
+using SkyVault.Core.Services;
 
 namespace SkyVault.Core.Data;
 
@@ -147,6 +149,9 @@ public sealed class SkyVaultDatabase
         {
             await conn.ExecuteAsync("ALTER TABLE google_accounts ADD COLUMN AuthProvider TEXT NOT NULL DEFAULT 'CustomOAuth'");
         }
+
+        // Self-heal any cloud_files rows whose CaptureTimeUtc was previously overwritten with Google Drive sync date
+        await HealCloudFileCaptureTimesInternalAsync(conn);
     }
 
     public async Task<Dictionary<(string VolumeId, string RelativePath), (long SizeBytes, long LastWriteUtcTicks, string Md5Checksum)>> LoadAllHashCacheAsync()
@@ -353,10 +358,38 @@ public sealed class SkyVaultDatabase
     public async Task ReplaceAccountCloudFilesAsync(string accountId, IEnumerable<CloudFileRecord> files)
     {
         await using var conn = OpenConnection();
-        var existingThumbs = (await conn.QueryAsync<(string DriveFileId, string? ThumbnailCachePath)>(
-                "SELECT DriveFileId, ThumbnailCachePath FROM cloud_files WHERE AccountId = @AccountId AND ThumbnailCachePath IS NOT NULL",
+        var existingRows = (await conn.QueryAsync<(string DriveFileId, string? ThumbnailCachePath, string CaptureTimeUtc, long SizeBytes, string Md5Checksum)>(
+                "SELECT DriveFileId, ThumbnailCachePath, CaptureTimeUtc, SizeBytes, Md5Checksum FROM cloud_files WHERE AccountId = @AccountId",
                 new { AccountId = accountId }))
-            .ToDictionary(x => x.DriveFileId, x => x.ThumbnailCachePath, StringComparer.Ordinal);
+            .ToList();
+
+        var existingThumbs = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var existingCaptureById = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        var existingCaptureBySizeMd5 = new Dictionary<(long Size, string Md5), DateTime>();
+
+        foreach (var row in existingRows)
+        {
+            if (!string.IsNullOrWhiteSpace(row.ThumbnailCachePath))
+            {
+                existingThumbs[row.DriveFileId] = row.ThumbnailCachePath;
+            }
+
+            if (TryParseIsoUtc(row.CaptureTimeUtc, out var prevUtc) &&
+                FootageTimestampResolver.IsPlausibleCaptureTime(prevUtc))
+            {
+                existingCaptureById[row.DriveFileId] = prevUtc;
+                if (row.SizeBytes > 0 && !string.IsNullOrWhiteSpace(row.Md5Checksum))
+                {
+                    var smKey = (row.SizeBytes, row.Md5Checksum.ToLowerInvariant());
+                    if (!existingCaptureBySizeMd5.TryGetValue(smKey, out var cur) || prevUtc < cur)
+                    {
+                        existingCaptureBySizeMd5[smKey] = prevUtc;
+                    }
+                }
+            }
+        }
+
+        var (jobCaptureBySizeMd5, jobCaptureBySizeName) = await LoadKnownJobCaptureLookupsAsync(conn);
 
         await using var tx = await conn.BeginTransactionAsync();
         await conn.ExecuteAsync("DELETE FROM cloud_files WHERE AccountId = @AccountId", new { AccountId = accountId }, tx);
@@ -371,6 +404,36 @@ public sealed class SkyVaultDatabase
             {
                 f.ThumbnailCachePath = prevThumb;
             }
+
+            string normMd5 = (f.Md5Checksum ?? string.Empty).ToLowerInvariant();
+            DateTime? prevCloudUtc = null;
+            if (existingCaptureById.TryGetValue(f.DriveFileId, out var byIdUtc))
+            {
+                prevCloudUtc = byIdUtc;
+            }
+            else if (f.SizeBytes > 0 && !string.IsNullOrWhiteSpace(normMd5) &&
+                     existingCaptureBySizeMd5.TryGetValue((f.SizeBytes, normMd5), out var byHashUtc))
+            {
+                prevCloudUtc = byHashUtc;
+            }
+
+            DateTime? knownJobLocal = null;
+            if (f.SizeBytes > 0 && !string.IsNullOrWhiteSpace(normMd5) &&
+                jobCaptureBySizeMd5.TryGetValue((f.SizeBytes, normMd5), out var jobByHash))
+            {
+                knownJobLocal = jobByHash;
+            }
+            else if (f.SizeBytes > 0 && !string.IsNullOrWhiteSpace(f.Name) &&
+                     jobCaptureBySizeName.TryGetValue((f.SizeBytes, f.Name), out var jobByName))
+            {
+                knownJobLocal = jobByName;
+            }
+
+            f.CaptureTimeUtc = FootageTimestampResolver.HealCloudRecordCaptureTimeUtc(
+                f,
+                existingCloudCaptureUtc: prevCloudUtc,
+                knownUploadJobCaptureLocal: knownJobLocal);
+
             await UpsertCloudFileInternalAsync(conn, f, tx);
         }
 
@@ -380,6 +443,163 @@ public sealed class SkyVaultDatabase
             tx);
 
         await tx.CommitAsync();
+    }
+
+    public async Task UpdateCloudFileCaptureTimesBatchAsync(IEnumerable<(string DriveFileId, DateTime CaptureTimeUtc)> updates)
+    {
+        var list = updates
+            .Where(u => !string.IsNullOrWhiteSpace(u.DriveFileId) && FootageTimestampResolver.IsPlausibleCaptureTime(u.CaptureTimeUtc))
+            .ToList();
+        if (list.Count == 0) return;
+
+        await using var conn = OpenConnection();
+        await using var tx = await conn.BeginTransactionAsync();
+        foreach (var (driveFileId, captureTimeUtc) in list)
+        {
+            DateTime normalizedUtc = FootageTimestampResolver.NormalizeUtcCaptureTime(captureTimeUtc);
+            await conn.ExecuteAsync(
+                "UPDATE cloud_files SET CaptureTimeUtc = @CaptureTimeUtc WHERE DriveFileId = @DriveFileId",
+                new { DriveFileId = driveFileId, CaptureTimeUtc = normalizedUtc.ToString("O") },
+                tx);
+        }
+        await tx.CommitAsync();
+    }
+
+    private static async Task HealCloudFileCaptureTimesInternalAsync(SqliteConnection conn)
+    {
+        var cloudRows = (await conn.QueryAsync<CloudRow>("SELECT * FROM cloud_files WHERE IsTrashed = 0")).ToList();
+        if (cloudRows.Count == 0) return;
+
+        var (jobCaptureBySizeMd5, jobCaptureBySizeName) = await LoadKnownJobCaptureLookupsAsync(conn);
+        var pendingUpdates = new List<(string DriveFileId, string CaptureTimeUtc)>();
+
+        foreach (var r in cloudRows)
+        {
+            DateTime currentUtc = TryParseIsoUtc(r.CaptureTimeUtc, out var parsed) ? parsed : DateTime.UtcNow;
+            string normMd5 = (r.Md5Checksum ?? string.Empty).ToLowerInvariant();
+
+            DateTime? knownJobLocal = null;
+            if (r.SizeBytes > 0 && !string.IsNullOrWhiteSpace(normMd5) &&
+                jobCaptureBySizeMd5.TryGetValue((r.SizeBytes, normMd5), out var byHash))
+            {
+                knownJobLocal = byHash;
+            }
+            else if (r.SizeBytes > 0 && !string.IsNullOrWhiteSpace(r.Name) &&
+                     jobCaptureBySizeName.TryGetValue((r.SizeBytes, r.Name), out var byName))
+            {
+                knownJobLocal = byName;
+            }
+
+            var probeRecord = new CloudFileRecord
+            {
+                DriveFileId = r.DriveFileId,
+                Name = r.Name,
+                RelativeFolderPath = r.RelativeFolderPath,
+                SizeBytes = r.SizeBytes,
+                Md5Checksum = normMd5,
+                CaptureTimeUtc = currentUtc
+            };
+
+            DateTime healedUtc = FootageTimestampResolver.HealCloudRecordCaptureTimeUtc(
+                probeRecord,
+                existingCloudCaptureUtc: currentUtc,
+                knownUploadJobCaptureLocal: knownJobLocal);
+
+            if (Math.Abs((healedUtc - currentUtc).TotalSeconds) > 1.0)
+            {
+                pendingUpdates.Add((r.DriveFileId, healedUtc.ToString("O")));
+            }
+        }
+
+        if (pendingUpdates.Count > 0)
+        {
+            await using var tx = await conn.BeginTransactionAsync();
+            foreach (var u in pendingUpdates)
+            {
+                await conn.ExecuteAsync(
+                    "UPDATE cloud_files SET CaptureTimeUtc = @CaptureTimeUtc WHERE DriveFileId = @DriveFileId",
+                    new { u.CaptureTimeUtc, u.DriveFileId },
+                    tx);
+            }
+            await tx.CommitAsync();
+        }
+    }
+
+    private static async Task<(
+        Dictionary<(long Size, string Md5), DateTime> BySizeMd5,
+        Dictionary<(long Size, string Name), DateTime> BySizeName)> LoadKnownJobCaptureLookupsAsync(SqliteConnection conn)
+    {
+        var jobRows = await conn.QueryAsync<(string FileName, long SizeBytes, string Md5Checksum, string CaptureTimeLocal)>(
+            "SELECT FileName, SizeBytes, Md5Checksum, CaptureTimeLocal FROM upload_jobs");
+
+        var bySizeMd5 = new Dictionary<(long, string), DateTime>();
+        var bySizeName = new Dictionary<(long, string), DateTime>(
+            EqualityComparer<(long, string)>.Create(
+                (a, b) => a.Item1 == b.Item1 && string.Equals(a.Item2, b.Item2, StringComparison.OrdinalIgnoreCase),
+                x => HashCode.Combine(x.Item1, StringComparer.OrdinalIgnoreCase.GetHashCode(x.Item2))));
+
+        foreach (var j in jobRows)
+        {
+            if (j.SizeBytes <= 0 || !TryParseIsoLocal(j.CaptureTimeLocal, out var localDt) ||
+                !FootageTimestampResolver.IsPlausibleCaptureTime(localDt))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(j.Md5Checksum))
+            {
+                var key = (j.SizeBytes, j.Md5Checksum.ToLowerInvariant());
+                if (!bySizeMd5.TryGetValue(key, out var existing) || localDt < existing)
+                {
+                    bySizeMd5[key] = localDt;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(j.FileName))
+            {
+                var nKey = (j.SizeBytes, j.FileName);
+                if (!bySizeName.TryGetValue(nKey, out var existing) || localDt < existing)
+                {
+                    bySizeName[nKey] = localDt;
+                }
+            }
+        }
+
+        return (bySizeMd5, bySizeName);
+    }
+
+    private static bool TryParseIsoUtc(string? raw, out DateTime utc)
+    {
+        utc = default;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+        {
+            utc = dto.UtcDateTime;
+            return true;
+        }
+        if (DateTime.TryParse(raw, out var dt))
+        {
+            utc = dt.ToUniversalTime();
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseIsoLocal(string? raw, out DateTime local)
+    {
+        local = default;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+        {
+            local = dto.LocalDateTime;
+            return true;
+        }
+        if (DateTime.TryParse(raw, out var dt))
+        {
+            local = FootageTimestampResolver.NormalizeLocalCaptureTime(dt);
+            return true;
+        }
+        return false;
     }
 
     public async Task UpdateCloudFileThumbnailPathAsync(string driveFileId, string thumbnailCachePath)
@@ -491,7 +711,7 @@ public sealed class SkyVaultDatabase
             MimeType = r.MimeType,
             SizeBytes = r.SizeBytes,
             Md5Checksum = r.Md5Checksum,
-            CaptureTimeUtc = DateTime.TryParse(r.CaptureTimeUtc, out var dt) ? dt.ToUniversalTime() : DateTime.UtcNow,
+            CaptureTimeUtc = TryParseIsoUtc(r.CaptureTimeUtc, out var dt) ? dt : DateTime.UtcNow,
             Width = r.Width,
             Height = r.Height,
             DurationMs = r.DurationMs,
@@ -649,7 +869,7 @@ public sealed class SkyVaultDatabase
             TargetAccountId = r.TargetAccountId,
             TargetAccountEmail = r.TargetAccountEmail,
             SessionLabel = r.SessionLabel,
-            CaptureTimeLocal = DateTime.TryParse(r.CaptureTimeLocal, out var dt) ? dt : DateTime.Now,
+            CaptureTimeLocal = TryParseIsoLocal(r.CaptureTimeLocal, out var dt) ? dt : DateTime.Now,
             ResumableSessionUri = r.ResumableSessionUri,
             Status = (FootageSyncStatus)r.Status,
             ErrorMessage = r.ErrorMessage

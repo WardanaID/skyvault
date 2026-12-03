@@ -41,13 +41,31 @@ public sealed class StagingAndCleanupService
             }
         }
 
+        PreserveCaptureTimestampsSafe(destPrimary, item.CaptureTimeLocal);
+
         if (!string.IsNullOrWhiteSpace(item.LocalSrtPath) && File.Exists(item.LocalSrtPath))
         {
             string destSrt = Path.Combine(stagingRootFolder, $"{uniquePrefix}_{Path.GetFileName(item.LocalSrtPath)}");
             await CopyFileWithProgressAsync(item.LocalSrtPath, destSrt, null, cancellationToken);
+            PreserveCaptureTimestampsSafe(destSrt, item.CaptureTimeLocal);
         }
 
         return destPrimary;
+    }
+
+    private static void PreserveCaptureTimestampsSafe(string filePath, DateTime captureTimeLocal)
+    {
+        if (!FootageTimestampResolver.IsPlausibleCaptureTime(captureTimeLocal)) return;
+        try
+        {
+            DateTime utc = FootageTimestampResolver.NormalizeUtcCaptureTime(captureTimeLocal);
+            File.SetCreationTimeUtc(filePath, utc);
+            File.SetLastWriteTimeUtc(filePath, utc);
+        }
+        catch
+        {
+            // Non-fatal if target filesystem blocks timestamp updates
+        }
     }
 
     public void CleanStagedCopyIfPresent(UploadJobRecord job)

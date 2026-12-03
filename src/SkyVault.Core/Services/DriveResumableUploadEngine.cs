@@ -129,7 +129,11 @@ public sealed class DriveResumableUploadEngine
 
         ReportStage(TransferStage.ConnectingDrive, 0, 0, null, "Menyiapkan folder tujuan di Google Drive...");
 
-        var (yearSeg, dateSessionSeg) = GoogleDriveSyncService.BuildTargetSubfolderSegments(input.CaptureTimeLocal, input.SessionLabel);
+        DateTime effectiveCaptureLocal = FootageTimestampResolver.IsPlausibleCaptureTime(input.CaptureTimeLocal)
+            ? FootageTimestampResolver.NormalizeLocalCaptureTime(input.CaptureTimeLocal)
+            : DroneMediaScanner.ExtractCaptureTimeLocal(new FileInfo(activeSourceFile), input.CompanionSrtPath);
+
+        var (yearSeg, dateSessionSeg) = GoogleDriveSyncService.BuildTargetSubfolderSegments(effectiveCaptureLocal, input.SessionLabel);
         string relativeFolderPath = $"{input.TargetRootFolderName}/{yearSeg}/{dateSessionSeg}";
 
         string rootFolderId = await EnsureRootFolderIdAsync(
@@ -195,6 +199,7 @@ public sealed class DriveResumableUploadEngine
                 GetMimeTypeForExtension(Path.GetExtension(input.FileName)),
                 targetFolderId,
                 totalSize,
+                effectiveCaptureLocal,
                 accessTokenProvider,
                 note => ReportStage(TransferStage.ConnectingDrive, 0, 0, null, note),
                 cancellationToken).ConfigureAwait(false);
@@ -405,6 +410,7 @@ public sealed class DriveResumableUploadEngine
             uploadedSrt = await TryUploadSmallSidecarMultipartAsync(
                 input.CompanionSrtPath,
                 targetFolderId,
+                effectiveCaptureLocal,
                 accessTokenProvider,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -428,7 +434,7 @@ public sealed class DriveResumableUploadEngine
             MimeType = GetMimeTypeForExtension(Path.GetExtension(input.FileName)),
             SizeBytes = totalSize,
             Md5Checksum = !string.IsNullOrWhiteSpace(driveMd5) ? driveMd5 : input.Md5Checksum.ToLowerInvariant(),
-            CaptureTimeUtc = input.CaptureTimeLocal.ToUniversalTime(),
+            CaptureTimeUtc = effectiveCaptureLocal.ToUniversalTime(),
             WebViewLink = webLink,
             HasCompanionSrt = uploadedSrt,
             IsTrashed = false
@@ -545,7 +551,7 @@ public sealed class DriveResumableUploadEngine
             do
             {
                 string q = Uri.EscapeDataString($"'{folderId}' in parents and trashed = false");
-                string fields = Uri.EscapeDataString("nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,webViewLink,trashed,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height))");
+                string fields = Uri.EscapeDataString("nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,appProperties,webViewLink,trashed,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height,time))");
                 string url = $"https://www.googleapis.com/drive/v3/files?q={q}&fields={fields}&pageSize=1000" +
                              (string.IsNullOrEmpty(pageToken) ? string.Empty : $"&pageToken={Uri.EscapeDataString(pageToken)}");
 
@@ -589,11 +595,7 @@ public sealed class DriveResumableUploadEngine
                         string md5 = f.TryGetProperty("md5Checksum", out var md5El) ? (md5El.GetString() ?? "").ToLowerInvariant() : "";
                         if (size <= 0 || string.IsNullOrWhiteSpace(md5)) continue;
 
-                        DateTime captureUtc = DateTime.UtcNow;
-                        if (f.TryGetProperty("createdTime", out var ctEl) && DateTimeOffset.TryParse(ctEl.GetString(), out var dto))
-                            captureUtc = dto.UtcDateTime;
-                        else if (f.TryGetProperty("modifiedTime", out var mtEl) && DateTimeOffset.TryParse(mtEl.GetString(), out var mto))
-                            captureUtc = mto.UtcDateTime;
+                        DateTime captureUtc = FootageTimestampResolver.ResolveCloudFileJsonCaptureTimeUtc(f, name, relPath);
 
                         int width = 0, height = 0;
                         long durationMs = 0;
@@ -829,21 +831,47 @@ public sealed class DriveResumableUploadEngine
         }
     }
 
+    public static string BuildCreateFileMetadataJson(
+        string fileName,
+        string parentFolderId,
+        DateTime? captureTimeLocal)
+    {
+        if (captureTimeLocal.HasValue && FootageTimestampResolver.IsPlausibleCaptureTime(captureTimeLocal.Value))
+        {
+            var (rfc3339Utc, appPropUtc, appPropLocal) = FootageTimestampResolver.FormatDriveCaptureMetadata(captureTimeLocal.Value);
+            return JsonSerializer.Serialize(new
+            {
+                name = fileName,
+                parents = new[] { parentFolderId },
+                createdTime = rfc3339Utc,
+                modifiedTime = rfc3339Utc,
+                appProperties = new Dictionary<string, string>
+                {
+                    [FootageTimestampResolver.AppPropCaptureUtcKey] = appPropUtc,
+                    [FootageTimestampResolver.AppPropCaptureLocalKey] = appPropLocal
+                }
+            });
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            name = fileName,
+            parents = new[] { parentFolderId }
+        });
+    }
+
     private static async Task<string> InitiateResumableSessionAsync(
         string fileName,
         string mimeType,
         string parentFolderId,
         long totalBytes,
+        DateTime? captureTimeLocal,
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
         Action<string>? onRetryNote,
         CancellationToken ct)
     {
         const string endpoint = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum,webViewLink";
-        string bodyJson = JsonSerializer.Serialize(new
-        {
-            name = fileName,
-            parents = new[] { parentFolderId }
-        });
+        string bodyJson = BuildCreateFileMetadataJson(fileName, parentFolderId, captureTimeLocal);
 
         using var resp = await SendDriveApiWithRetryAsync(
             token =>
@@ -1119,6 +1147,7 @@ public sealed class DriveResumableUploadEngine
     private static async Task<bool> TryUploadSmallSidecarMultipartAsync(
         string sidecarPath,
         string parentFolderId,
+        DateTime? captureTimeLocal,
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
         CancellationToken ct)
     {
@@ -1126,11 +1155,7 @@ public sealed class DriveResumableUploadEngine
         {
             string fileName = Path.GetFileName(sidecarPath);
             byte[] fileBytes = await File.ReadAllBytesAsync(sidecarPath, ct).ConfigureAwait(false);
-            string metaJson = JsonSerializer.Serialize(new
-            {
-                name = fileName,
-                parents = new[] { parentFolderId }
-            });
+            string metaJson = BuildCreateFileMetadataJson(fileName, parentFolderId, captureTimeLocal);
 
             const string uploadUrl = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id";
 

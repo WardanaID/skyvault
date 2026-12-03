@@ -575,6 +575,12 @@ public sealed partial class MainViewModel : ObservableObject
                     await Database.UpsertFootageGeoBatchAsync(linkedGeo).ConfigureAwait(false);
                 }
 
+                var healedCloudCaptures = CollectHealedCloudCaptureTimes(cat, cloudFiles);
+                if (healedCloudCaptures.Count > 0)
+                {
+                    await Database.UpdateCloudFileCaptureTimesBatchAsync(healedCloudCaptures).ConfigureAwait(false);
+                }
+
                 FootageComparisonEngine.UpdateRemovableDriveMetrics(detectedDrives, cat);
                 UpdateWatchedFolderCounts(watchedRecords, cat);
                 return cat;
@@ -658,6 +664,12 @@ public sealed partial class MainViewModel : ObservableObject
                     if (linkedGeo.Count > 0)
                     {
                         await Database.UpsertFootageGeoBatchAsync(linkedGeo).ConfigureAwait(false);
+                    }
+
+                    var healedCloudCaptures = CollectHealedCloudCaptureTimes(cat, cloudFiles);
+                    if (healedCloudCaptures.Count > 0)
+                    {
+                        await Database.UpdateCloudFileCaptureTimesBatchAsync(healedCloudCaptures).ConfigureAwait(false);
                     }
 
                     FootageComparisonEngine.UpdateRemovableDriveMetrics(detectedDrives, cat);
@@ -821,6 +833,52 @@ public sealed partial class MainViewModel : ObservableObject
                 RaiseToast($"Pemindaian terhenti: {ex.Message}");
             });
         }
+    }
+
+    private List<(string DriveFileId, DateTime CaptureTimeUtc)> CollectHealedCloudCaptureTimes(
+        IList<UnifiedFootageItem> catalog,
+        IReadOnlyList<CloudFileRecord> rawCloudFiles)
+    {
+        var cloudById = rawCloudFiles
+            .Where(c => !string.IsNullOrWhiteSpace(c.DriveFileId))
+            .GroupBy(c => c.DriveFileId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        var healed = new List<(string DriveFileId, DateTime CaptureTimeUtc)>();
+
+        foreach (var item in catalog)
+        {
+            if (string.IsNullOrWhiteSpace(item.CloudFileId)) continue;
+
+            // If a Cloud-Only clip has a cached companion .SRT with an embedded camera timestamp, refine its CaptureTimeLocal
+            if (!item.HasLocalSource)
+            {
+                string? cachedSrt = CloudStreams.TryGetCachedCompanionSrtPath(item.CloudFileId);
+                if (!string.IsNullOrWhiteSpace(cachedSrt) &&
+                    FootageTimestampResolver.TryExtractTimestampFromSrtFile(cachedSrt, out var srtLocal) &&
+                    srtLocal < item.CaptureTimeLocal)
+                {
+                    item.CaptureTimeLocal = srtLocal;
+                }
+            }
+
+            if (!FootageTimestampResolver.IsPlausibleCaptureTime(item.CaptureTimeLocal)) continue;
+            if (!cloudById.TryGetValue(item.CloudFileId, out var dbCloud)) continue;
+
+            DateTime itemUtc = FootageTimestampResolver.NormalizeUtcCaptureTime(item.CaptureTimeLocal);
+            DateTime dbUtc = FootageTimestampResolver.NormalizeUtcCaptureTime(dbCloud.CaptureTimeUtc);
+
+            // Persist exact capture timestamp back to cloud_files when local SD/watched source or SRT healed a stale sync/fallback timestamp
+            bool sameDayLocalRefinement = item.HasLocalSource &&
+                                          DateOnly.FromDateTime(item.CaptureTimeLocal) == DateOnly.FromDateTime(dbUtc.ToLocalTime());
+            if (Math.Abs((itemUtc - dbUtc).TotalSeconds) > 30.0 && (itemUtc < dbUtc || sameDayLocalRefinement))
+            {
+                dbCloud.CaptureTimeUtc = itemUtc;
+                healed.Add((item.CloudFileId, itemUtc));
+            }
+        }
+
+        return healed;
     }
 
     private static List<string> BuildFootageGeoKeys(UnifiedFootageItem item)
@@ -1461,6 +1519,17 @@ public sealed partial class MainViewModel : ObservableObject
                 return;
             }
 
+            DateTime resolvedCaptureLocal = nextJob.CaptureTimeLocal;
+            if (!FootageTimestampResolver.IsPlausibleCaptureTime(resolvedCaptureLocal))
+            {
+                var linked = _masterCatalog.FirstOrDefault(i =>
+                    string.Equals(i.LocalFilePath, nextJob.SourcePath, StringComparison.OrdinalIgnoreCase));
+                if (linked is not null && FootageTimestampResolver.IsPlausibleCaptureTime(linked.CaptureTimeLocal))
+                {
+                    resolvedCaptureLocal = linked.CaptureTimeLocal;
+                }
+            }
+
             var input = new UploadExecutionInput(
                 nextJob.JobId,
                 nextJob.FileName,
@@ -1476,7 +1545,7 @@ public sealed partial class MainViewModel : ObservableObject
                 targetAcc.RootFolderName,
                 targetAcc.AuthProvider,
                 nextJob.SessionLabel,
-                nextJob.CaptureTimeLocal,
+                resolvedCaptureLocal,
                 nextJob.ResumableSessionUri);
 
             tcs.TrySetResult((nextJob, input, targetAcc));
