@@ -25,6 +25,7 @@ public sealed partial class MainViewModel : ObservableObject
     public RcloneDriveService RcloneService { get; }
     public CloudStreamService CloudStreams { get; }
     public StagingAndCleanupService StagingService { get; }
+    public FootageMoveService MoveService { get; }
     public ThumbnailExtractorService ThumbnailService { get; }
     public HoverPreviewService HoverPreview { get; }
     public AppUpdateService UpdateService { get; }
@@ -38,6 +39,7 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _activeJobCts;
     private string? _activeUploadingJobId;
     private bool _workerRunning;
+    private CancellationTokenSource? _moveCts;
     private List<UnifiedFootageItem> _masterCatalog = [];
 
     private int _sessionTotalJobs;
@@ -203,6 +205,67 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _isCurrentFileIndeterminate;
 
+    // Floating Bottom-Right "Pindahkan ke" (Move / Cloud Download + Move) Progress Card state
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MoveWidgetVisibility))]
+    private bool _isMoveWidgetVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MoveCancelVisibility))]
+    [NotifyPropertyChangedFor(nameof(MoveDismissVisibility))]
+    [NotifyPropertyChangedFor(nameof(MoveOpenFolderVisibility))]
+    private bool _isMoveRunning;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MoveOpenFolderVisibility))]
+    private string _lastMoveDestinationFolder = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MoveBatchProgressVisibility))]
+    private bool _hasMultipleMoveItems;
+
+    public Visibility MoveWidgetVisibility => IsMoveWidgetVisible ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility MoveCancelVisibility => IsMoveRunning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility MoveDismissVisibility => !IsMoveRunning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility MoveOpenFolderVisibility =>
+        (!IsMoveRunning && !string.IsNullOrWhiteSpace(LastMoveDestinationFolder) && Directory.Exists(LastMoveDestinationFolder))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility MoveBatchProgressVisibility => HasMultipleMoveItems ? Visibility.Visible : Visibility.Collapsed;
+
+    [ObservableProperty]
+    private string _moveWidgetHeaderText = "Pindahkan File";
+
+    [ObservableProperty]
+    private string _moveSpeedText = "--";
+
+    [ObservableProperty]
+    private string _currentMovingFileName = "--";
+
+    [ObservableProperty]
+    private string _currentMovingPercentText = "0%";
+
+    [ObservableProperty]
+    private string _currentMovingStageText = "Menyiapkan pemindahan...";
+
+    [ObservableProperty]
+    private string _currentMovingBytesText = "0 B / 0 B";
+
+    [ObservableProperty]
+    private string _currentMovingDestText = string.Empty;
+
+    [ObservableProperty]
+    private double _currentMovingFileProgress;
+
+    [ObservableProperty]
+    private bool _isCurrentMoveIndeterminate;
+
+    [ObservableProperty]
+    private double _overallMoveProgress;
+
+    [ObservableProperty]
+    private string _overallMoveSummary = string.Empty;
+
     // Seamless In-App Auto-Update state
     public string CurrentAppVersionDisplay => $"SkyVault v{AppUpdateService.GetCurrentVersionString()} (Windows x64)";
 
@@ -251,12 +314,13 @@ public sealed partial class MainViewModel : ObservableObject
         RcloneService = new RcloneDriveService(Database);
         CloudStreams = new CloudStreamService(AuthService, RcloneService);
         StagingService = new StagingAndCleanupService(Database);
+        MoveService = new FootageMoveService(CloudStreams);
         ThumbnailService = new ThumbnailExtractorService();
         HoverPreview = new HoverPreviewService();
         UpdateService = new AppUpdateService();
     }
 
-    public bool HasActiveTransfers => RunningAndQueuedJobs.Any(j =>
+    public bool HasActiveTransfers => IsMoveRunning || RunningAndQueuedJobs.Any(j =>
         j.Status is FootageSyncStatus.Staging or FootageSyncStatus.Queued or FootageSyncStatus.Uploading);
 
     public List<UnifiedFootageItem> GetVisibleFlatItems()
@@ -310,6 +374,43 @@ public sealed partial class MainViewModel : ObservableObject
         else
         {
             IsUploadWidgetVisible = false;
+        }
+    }
+
+    [RelayCommand]
+    public void CancelMoveOperation()
+    {
+        try { _moveCts?.Cancel(); } catch { }
+    }
+
+    [RelayCommand]
+    public void DismissMoveWidget()
+    {
+        if (!IsMoveRunning)
+        {
+            IsMoveWidgetVisible = false;
+        }
+    }
+
+    [RelayCommand]
+    public void OpenMoveDestinationFolder()
+    {
+        if (string.IsNullOrWhiteSpace(LastMoveDestinationFolder) || !Directory.Exists(LastMoveDestinationFolder))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = LastMoveDestinationFolder,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            RaiseToast($"Gagal membuka folder tujuan: {ex.Message}");
         }
     }
 
@@ -1358,6 +1459,315 @@ public sealed partial class MainViewModel : ObservableObject
         return EnqueueSyncAsync(selected, quickOffload);
     }
 
+    public async Task MoveSelectedToFolderAsync(string destinationFolder)
+    {
+        if (string.IsNullOrWhiteSpace(destinationFolder)) return;
+
+        if (IsMoveRunning)
+        {
+            IsMoveWidgetVisible = true;
+            RaiseToast("Proses pemindahan sedang berjalan. Tunggu hingga selesai atau klik Batal.");
+            return;
+        }
+
+        var selectedItems = _masterCatalog.Where(i => i.IsSelected).ToList();
+        if (selectedItems.Count == 0) return;
+
+        bool anyCloudOnly = selectedItems.Any(i =>
+            (string.IsNullOrWhiteSpace(i.LocalFilePath) || !File.Exists(i.LocalFilePath)) &&
+            (string.IsNullOrWhiteSpace(i.StagingFilePath) || !File.Exists(i.StagingFilePath)) &&
+            !string.IsNullOrWhiteSpace(i.CloudFileId));
+
+        if (anyCloudOnly && Accounts.Count == 0)
+        {
+            RaiseToast("Hubungkan akun Google Drive terlebih dahulu untuk mengunduh file yang hanya tersedia di Cloud.");
+            bool allCloudOnly = selectedItems.All(i =>
+                (string.IsNullOrWhiteSpace(i.LocalFilePath) || !File.Exists(i.LocalFilePath)) &&
+                (string.IsNullOrWhiteSpace(i.StagingFilePath) || !File.Exists(i.StagingFilePath)));
+            if (allCloudOnly)
+            {
+                App.MainAppWindow?.NavigateByTag("accounts");
+                return;
+            }
+        }
+
+        string destFull = Path.GetFullPath(destinationFolder);
+        var accountsSnapshot = Accounts.ToList();
+        var activeAccSnapshot = ActiveTargetAccount;
+
+        var cts = new CancellationTokenSource();
+        var prevMoveCts = Interlocked.Exchange(ref _moveCts, cts);
+        prevMoveCts?.Cancel();
+        prevMoveCts?.Dispose();
+
+        long totalBatchBytes = selectedItems.Sum(i => Math.Max(0L, i.SizeBytes));
+        var firstItem = selectedItems[0];
+
+        ClearSelection();
+
+        IsMoveRunning = true;
+        IsMoveWidgetVisible = true;
+        LastMoveDestinationFolder = destFull;
+        HasMultipleMoveItems = selectedItems.Count > 1;
+        MoveWidgetHeaderText = anyCloudOnly
+            ? $"Mengunduh & Memindahkan (1/{selectedItems.Count})"
+            : $"Memindahkan (1/{selectedItems.Count})";
+        MoveSpeedText = "Menyiapkan...";
+        CurrentMovingFileName = firstItem.FileName;
+        CurrentMovingPercentText = "0%";
+        CurrentMovingStageText = anyCloudOnly
+            ? "Menghubungkan ke Google Drive..."
+            : "Menyiapkan pemindahan file...";
+        CurrentMovingBytesText = $"0 B / {UnifiedFootageItem.FormatBytes(firstItem.SizeBytes)}";
+        CurrentMovingDestText = $"Tujuan: {destFull}";
+        CurrentMovingFileProgress = 0;
+        IsCurrentMoveIndeterminate = true;
+        OverallMoveProgress = 0;
+        OverallMoveSummary = $"{selectedItems.Count} file ({UnifiedFootageItem.FormatBytes(totalBatchBytes)})";
+
+        object progressLock = new();
+        MoveProgressReport latestReport = default!;
+        bool uiQueued = false;
+        long lastDispatchTick = 0;
+        int lastIndex = -1;
+        string lastStage = string.Empty;
+
+        var progress = new Progress<MoveProgressReport>();
+        Action<MoveProgressReport> handleReport = rep =>
+        {
+            bool schedule = false;
+            lock (progressLock)
+            {
+                latestReport = rep;
+                long now = Environment.TickCount64;
+                bool urgent = rep.CurrentIndex != lastIndex ||
+                              !string.Equals(rep.StageMessage, lastStage, StringComparison.Ordinal) ||
+                              (rep.ItemTotalBytes > 0 && rep.ItemBytesProcessed >= rep.ItemTotalBytes);
+                if (!uiQueued && (urgent || now - lastDispatchTick >= 120))
+                {
+                    uiQueued = true;
+                    schedule = true;
+                }
+            }
+
+            if (!schedule) return;
+
+            RunOnUi(() =>
+            {
+                MoveProgressReport snap;
+                lock (progressLock)
+                {
+                    snap = latestReport;
+                    uiQueued = false;
+                    lastDispatchTick = Environment.TickCount64;
+                    lastIndex = snap.CurrentIndex;
+                    lastStage = snap.StageMessage;
+                }
+
+                if (!IsMoveRunning) return;
+
+                double itemPct = snap.ItemTotalBytes > 0
+                    ? Math.Clamp((snap.ItemBytesProcessed * 100.0) / snap.ItemTotalBytes, 0.0, 100.0)
+                    : 0.0;
+
+                double batchPct = snap.BatchTotalBytes > 0
+                    ? Math.Clamp((snap.BatchBytesProcessed * 100.0) / snap.BatchTotalBytes, 0.0, 100.0)
+                    : itemPct;
+
+                MoveWidgetHeaderText = snap.IsCloudDownload
+                    ? $"Mengunduh & Memindahkan ({snap.CurrentIndex}/{snap.TotalCount})"
+                    : $"Memindahkan ({snap.CurrentIndex}/{snap.TotalCount})";
+                CurrentMovingFileName = snap.FileName;
+                CurrentMovingStageText = snap.StageMessage;
+                IsCurrentMoveIndeterminate = snap.IsCloudDownload && snap.ItemBytesProcessed == 0;
+                CurrentMovingFileProgress = IsCurrentMoveIndeterminate ? 0 : itemPct;
+                CurrentMovingPercentText = $"{itemPct:0.0}%";
+                CurrentMovingBytesText = $"{UnifiedFootageItem.FormatBytes(snap.ItemBytesProcessed)} / {UnifiedFootageItem.FormatBytes(snap.ItemTotalBytes)}";
+                MoveSpeedText = snap.SpeedBytesPerSec > 1.0
+                    ? $"{UnifiedFootageItem.FormatBytes((long)snap.SpeedBytesPerSec)}/s"
+                    : (snap.IsCloudDownload ? "Mengunduh..." : "Memindahkan...");
+                OverallMoveProgress = batchPct;
+                OverallMoveSummary = $"{UnifiedFootageItem.FormatBytes(snap.BatchBytesProcessed)} / {UnifiedFootageItem.FormatBytes(snap.BatchTotalBytes)} ({batchPct:0.0}%)";
+            });
+        };
+
+        try
+        {
+            var batchProgress = new InlineProgress<MoveProgressReport>(handleReport);
+
+            var result = await Task.Run(() => MoveService.ExecuteMoveBatchAsync(
+                selectedItems,
+                destFull,
+                item => accountsSnapshot.FirstOrDefault(a => a.AccountId == item.CloudAccountId)
+                        ?? accountsSnapshot.FirstOrDefault(a => string.Equals(a.Email, item.CloudAccountEmail, StringComparison.OrdinalIgnoreCase))
+                        ?? activeAccSnapshot
+                        ?? accountsSnapshot.FirstOrDefault(),
+                path => IsLocalPathActivelyUploadingWithoutStaging(path),
+                batchProgress,
+                cancellationToken: cts.Token), cts.Token).ConfigureAwait(false);
+
+            await ReconcileMovedOutcomesAsync(result).ConfigureAwait(false);
+            await ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
+
+            RunOnUi(() =>
+            {
+                IsMoveRunning = false;
+                IsCurrentMoveIndeterminate = false;
+                CurrentMovingFileProgress = 100;
+                CurrentMovingPercentText = "100%";
+                OverallMoveProgress = 100;
+                MoveSpeedText = result.FailedCount == 0 ? "Selesai" : $"{result.FailedCount} kendala";
+
+                string summaryMsg = BuildMoveResultToast(result);
+                MoveWidgetHeaderText = result.FailedCount == 0
+                    ? $"Selesai Dipindahkan ({result.SucceededCount} file)"
+                    : $"Dipindahkan ({result.SucceededCount} berhasil, {result.FailedCount} gagal)";
+                CurrentMovingStageText = result.FailedCount == 0
+                    ? "Seluruh file siap di direktori tujuan"
+                    : result.Errors[0].ErrorMessage;
+                OverallMoveSummary = summaryMsg;
+                RaiseToast(summaryMsg);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            _ = Task.Run(ScanAllSourcesAndRebuildTimelineAsync);
+            RunOnUi(() =>
+            {
+                IsMoveRunning = false;
+                IsCurrentMoveIndeterminate = false;
+                MoveSpeedText = "Dibatalkan";
+                MoveWidgetHeaderText = "Pemindahan Dibatalkan";
+                CurrentMovingStageText = "Operasi dibatalkan oleh pengguna.";
+                RaiseToast("Proses pemindahan file dibatalkan.");
+            });
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLogger.LogError("MoveTo", ex.Message, null, $"Dest={destFull}", ex);
+            RunOnUi(() =>
+            {
+                IsMoveRunning = false;
+                IsCurrentMoveIndeterminate = false;
+                MoveSpeedText = "Gagal";
+                MoveWidgetHeaderText = "Pemindahan Gagal";
+                CurrentMovingStageText = ex.Message;
+                RaiseToast($"Gagal memindahkan file: {ex.Message}");
+            });
+        }
+    }
+
+    private bool IsLocalPathActivelyUploadingWithoutStaging(string localFilePath)
+    {
+        string? activeId = _activeUploadingJobId;
+        if (string.IsNullOrWhiteSpace(activeId)) return false;
+
+        var activeJob = RunningAndQueuedJobs.FirstOrDefault(j => string.Equals(j.JobId, activeId, StringComparison.Ordinal));
+        if (activeJob is null) return false;
+
+        if (!string.IsNullOrWhiteSpace(activeJob.StagingPath) && File.Exists(activeJob.StagingPath))
+        {
+            return false;
+        }
+
+        return string.Equals(activeJob.SourcePath, localFilePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task ReconcileMovedOutcomesAsync(BatchMoveResult result)
+    {
+        if (result.Outcomes.Count == 0) return;
+
+        var watched = await Database.GetWatchedFoldersAsync().ConfigureAwait(false);
+        var updatedJobs = new List<UploadJobRecord>();
+
+        var movedMap = result.Outcomes
+            .Where(o => o.Kind == MoveItemSourceKind.LocalMove && !string.IsNullOrWhiteSpace(o.PreviousLocalPath))
+            .ToList();
+
+        if (movedMap.Count > 0)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            RunOnUi(() =>
+            {
+                foreach (var outcome in movedMap)
+                {
+                    var queuedJob = RunningAndQueuedJobs.FirstOrDefault(j =>
+                        j.Status is FootageSyncStatus.Queued or FootageSyncStatus.Paused &&
+                        string.Equals(j.SourcePath, outcome.PreviousLocalPath, StringComparison.OrdinalIgnoreCase));
+
+                    if (queuedJob is not null)
+                    {
+                        queuedJob.SourcePath = outcome.FinalFilePath;
+                        if (!string.IsNullOrWhiteSpace(outcome.FinalSrtPath))
+                        {
+                            queuedJob.CompanionSrtPath = outcome.FinalSrtPath;
+                        }
+                        updatedJobs.Add(queuedJob);
+                    }
+                }
+                tcs.TrySetResult(true);
+            });
+            await tcs.Task.ConfigureAwait(false);
+        }
+
+        if (updatedJobs.Count > 0)
+        {
+            await Database.UpsertUploadJobsBatchAsync(updatedJobs).ConfigureAwait(false);
+        }
+
+        // Pre-populate MD5 cache if destination resides inside any watched local folder so rescan is instant!
+        foreach (var outcome in result.Outcomes)
+        {
+            if (string.IsNullOrWhiteSpace(outcome.ComputedMd5) || !File.Exists(outcome.FinalFilePath)) continue;
+
+            var matchedFolder = watched.FirstOrDefault(wf =>
+                outcome.FinalFilePath.StartsWith(wf.FolderPath, StringComparison.OrdinalIgnoreCase));
+
+            if (matchedFolder is not null)
+            {
+                var fi = new FileInfo(outcome.FinalFilePath);
+                long lastWriteTicks = 0;
+                try { lastWriteTicks = fi.LastWriteTimeUtc.Ticks; } catch { }
+                string rel = Path.GetRelativePath(Path.GetFullPath(matchedFolder.FolderPath), fi.FullName)
+                    .Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+                await Database.UpsertCachedMd5Async(
+                    matchedFolder.FolderPath,
+                    rel,
+                    fi.Length,
+                    lastWriteTicks,
+                    outcome.ComputedMd5).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static string BuildMoveResultToast(BatchMoveResult result)
+    {
+        var parts = new List<string>(3);
+        if (result.MovedLocalCount > 0)
+        {
+            parts.Add($"{result.MovedLocalCount} dipindahkan");
+        }
+        if (result.DownloadedCloudCount > 0)
+        {
+            parts.Add($"{result.DownloadedCloudCount} diunduh dari Cloud & dipindahkan");
+        }
+        if (result.AlreadyThereCount > 0)
+        {
+            parts.Add($"{result.AlreadyThereCount} sudah ada di tujuan");
+        }
+
+        string core = parts.Count > 0
+            ? string.Join(", ", parts)
+            : "Tidak ada file yang dipindahkan";
+
+        if (result.FailedCount > 0)
+        {
+            return $"{core} ({result.FailedCount} gagal: {result.Errors[0].ErrorMessage}).";
+        }
+
+        return $"Berhasil: {core} ke {result.DestinationFolder}.";
+    }
+
     [RelayCommand]
     public async Task RetryAllFailedJobsAsync()
     {
@@ -1446,6 +1856,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsQueuePaused = true;
         try { _workerCts.Cancel(); } catch { }
+        try { _moveCts?.Cancel(); } catch { }
     }
 
     public async Task CancelJobAsync(UploadJobRecord job)
@@ -2267,4 +2678,9 @@ public sealed partial class MainViewModel : ObservableObject
 internal static class UploadExecutionInputExtensions
 {
     public static bool HasSrt(this UploadExecutionInput input) => !string.IsNullOrWhiteSpace(input.CompanionSrtPath);
+}
+
+internal sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
+{
+    public void Report(T value) => handler(value);
 }

@@ -503,6 +503,13 @@
                         </StackPanel>
                     </Button>
 
+                    <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnMoveSelectedClicked">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <ic:VaultIcon Symbol="MoveToFolder" FontSize="13" Foreground="{ThemeResource VaultAmberBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnMoveTo, Mode=OneWay}" />
+                        </StackPanel>
+                    </Button>
+
                     <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnFreeUpSpaceClicked">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <ic:VaultIcon Symbol="Broom" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />

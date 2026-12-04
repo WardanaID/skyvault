@@ -213,13 +213,17 @@ public sealed partial class MainWindow : Window
             try
             {
                 int remaining = ViewModel.RunningAndQueuedJobs.Count;
+                string activeSummary = remaining > 0
+                    ? $"Saat ini SkyVault masih meng-upload {remaining} klip footage ke Google Drive ({ViewModel.OverallQueueSummary}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses transfer yang sedang berjalan."
+                    : $"Saat ini SkyVault masih menjalankan proses pemindahan / pengunduhan file ({ViewModel.MoveWidgetHeaderText}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses tersebut.";
+
                 var warnDialog = new ContentDialog
                 {
                     XamlRoot = RootGrid.XamlRoot,
-                    Title = "Peringatan: Sinkronisasi Sedang Berjalan",
-                    Content = $"Saat ini SkyVault masih meng-upload {remaining} klip footage ke Google Drive ({ViewModel.OverallQueueSummary}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses upload yang sedang berjalan.",
-                    PrimaryButtonText = "Sembunyikan ke System Tray (Tetap Upload)",
-                    SecondaryButtonText = "Hentikan Upload & Keluar",
+                    Title = "Peringatan: Transfer Sedang Berjalan",
+                    Content = activeSummary,
+                    PrimaryButtonText = "Sembunyikan ke System Tray (Tetap Jalan)",
+                    SecondaryButtonText = "Hentikan & Keluar",
                     CloseButtonText = "Batal (Tetap di SkyVault)",
                     DefaultButton = ContentDialogButton.Primary
                 };

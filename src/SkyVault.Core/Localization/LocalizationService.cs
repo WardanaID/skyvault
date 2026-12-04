@@ -36,6 +36,8 @@ public sealed class LocalizationService : ObservableObject
         ["SessionLabelPlaceholder"] = ("Label sesi/lokasi (mis. Pantai Melasti)", "Session/location label (e.g. Melasti Beach)"),
         ["BtnSyncNew"] = ("Sync Klip Baru", "Sync New Clips"),
         ["BtnQuickOffload"] = ("Quick Offload ke PC", "Quick Offload to PC"),
+        ["BtnMoveTo"] = ("Pindahkan ke", "Move to"),
+        ["MoveToDialogTitle"] = ("Pilih Direktori Tujuan", "Select Destination Folder"),
         ["BtnFreeUpSpace"] = ("Kosongkan Ruang", "Free Up Space"),
         ["BtnSelectAllGroup"] = ("Pilih Satu Hari", "Select Day"),
 
@@ -143,6 +145,8 @@ public sealed class LocalizationService : ObservableObject
     public string SessionLabelPlaceholder => this["SessionLabelPlaceholder"];
     public string BtnSyncNew => this["BtnSyncNew"];
     public string BtnQuickOffload => this["BtnQuickOffload"];
+    public string BtnMoveTo => this["BtnMoveTo"];
+    public string MoveToDialogTitle => this["MoveToDialogTitle"];
     public string BtnFreeUpSpace => this["BtnFreeUpSpace"];
     public string EmptyTimelineTitle => this["EmptyTimelineTitle"];
     public string EmptyTimelineDesc => this["EmptyTimelineDesc"];

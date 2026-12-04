@@ -247,11 +247,131 @@
                 <!-- Immersive Media Player + Telemetry HUD Overlay -->
                 <views:MediaViewerOverlay x:Name="MediaOverlay" Visibility="Collapsed" Canvas.ZIndex="70" />
 
-                <!-- ALWAYS-ON-TOP BOTTOM-RIGHT FLOATING UPLOAD PROGRESS WIDGET (Google Drive Style) -->
-                <Grid HorizontalAlignment="Right"
-                      VerticalAlignment="Bottom"
-                      Margin="0,0,22,22"
-                      Canvas.ZIndex="85">
+                <!-- ALWAYS-ON-TOP BOTTOM-RIGHT FLOATING TRANSFER & MOVE WIDGETS -->
+                <StackPanel HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,22,22"
+                            Spacing="12"
+                            Canvas.ZIndex="85">
+
+                    <!-- 0. "Pindahkan ke" (Move / Cloud Download + Move) Progress Card -->
+                    <Border Width="404"
+                            Padding="16,14"
+                            CornerRadius="14"
+                            Background="{ThemeResource VaultHudBackdropBrush}"
+                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                            BorderThickness="1"
+                            Visibility="{x:Bind ViewModel.MoveWidgetVisibility, Mode=OneWay}">
+                        <StackPanel Spacing="10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Grid Grid.Column="0" ColumnSpacing="8" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ic:VaultIcon Grid.Column="0" Symbol="MoveToFolder" FontSize="14" Foreground="{ThemeResource VaultAccentBrush}" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{x:Bind ViewModel.MoveWidgetHeaderText, Mode=OneWay}"
+                                               FontSize="13"
+                                               FontWeight="Bold"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                    <Border Padding="8,2" CornerRadius="10" Background="#3338BDF8" VerticalAlignment="Center" Margin="0,0,4,0">
+                                        <TextBlock Text="{x:Bind ViewModel.MoveSpeedText, Mode=OneWay}"
+                                                   FontSize="11"
+                                                   FontWeight="Bold"
+                                                   Foreground="{ThemeResource VaultAccentBrush}" />
+                                    </Border>
+
+                                    <Button Command="{x:Bind ViewModel.OpenMoveDestinationFolderCommand}"
+                                            Visibility="{x:Bind ViewModel.MoveOpenFolderVisibility, Mode=OneWay}"
+                                            Padding="8,4"
+                                            FontSize="11"
+                                            ToolTipService.ToolTip="Buka Direktori Tujuan di File Explorer">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <ic:VaultIcon Symbol="Open" FontSize="11" />
+                                            <TextBlock Text="Buka Folder" FontSize="11" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button Command="{x:Bind ViewModel.CancelMoveOperationCommand}"
+                                            Visibility="{x:Bind ViewModel.MoveCancelVisibility, Mode=OneWay}"
+                                            Padding="8,4"
+                                            FontSize="11"
+                                            ToolTipService.ToolTip="Batalkan Pemindahan">
+                                        <TextBlock Text="Batal" FontSize="11" />
+                                    </Button>
+
+                                    <Button Command="{x:Bind ViewModel.DismissMoveWidgetCommand}"
+                                            Visibility="{x:Bind ViewModel.MoveDismissVisibility, Mode=OneWay}"
+                                            Padding="6,4"
+                                            ToolTipService.ToolTip="Tutup Panel">
+                                        <ic:VaultIcon Symbol="Dismiss" FontSize="11" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Padding="12,10" CornerRadius="9" Background="#401E293B" BorderBrush="#2638BDF8" BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{x:Bind ViewModel.CurrentMovingFileName, Mode=OneWay}"
+                                                   FontSize="12"
+                                                   FontWeight="Bold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind ViewModel.CurrentMovingPercentText, Mode=OneWay}"
+                                                   FontSize="12"
+                                                   FontWeight="Bold"
+                                                   Foreground="{ThemeResource VaultAccentBrush}" />
+                                    </Grid>
+
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentMovingStageText, Mode=OneWay}"
+                                               FontSize="11"
+                                               MaxLines="1"
+                                               Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+
+                                    <ProgressBar Value="{x:Bind ViewModel.CurrentMovingFileProgress, Mode=OneWay}"
+                                                 IsIndeterminate="{x:Bind ViewModel.IsCurrentMoveIndeterminate, Mode=OneWay}"
+                                                 Maximum="100"
+                                                 Height="6" />
+
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentMovingBytesText, Mode=OneWay}"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentMovingDestText, Mode=OneWay}"
+                                               FontSize="10"
+                                               Opacity="0.85"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.MoveBatchProgressVisibility, Mode=OneWay}">
+                                <ProgressBar Value="{x:Bind ViewModel.OverallMoveProgress, Mode=OneWay}"
+                                             Maximum="100"
+                                             Height="5" />
+                                <TextBlock Text="{x:Bind ViewModel.OverallMoveSummary, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
 
                     <!-- 1. Expanded Upload Progress Card -->
                     <Border Width="404"
@@ -444,7 +564,7 @@
                             <ic:VaultIcon Symbol="ChevronUp" FontSize="12" />
                         </StackPanel>
                     </Button>
-                </Grid>
+                </StackPanel>
 
                 <!-- Non-intrusive Toast InfoBar (Centered bottom so it never overlaps the Right Upload Card) -->
                 <InfoBar x:Name="AppToastBar"

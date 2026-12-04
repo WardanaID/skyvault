@@ -256,6 +256,16 @@ public sealed partial class TimelinePage : Page
         await ViewModel.EnqueueSelectedAsync(quickOffload: true);
     }
 
+    private async void OnMoveSelectedClicked(object sender, RoutedEventArgs e)
+    {
+        if (App.MainAppWindow is null) return;
+        IntPtr hwnd = WindowNative.GetWindowHandle(App.MainAppWindow);
+        string? destFolder = NativeFileDialogs.PickFolder(hwnd, ViewModel.Loc.MoveToDialogTitle);
+        if (string.IsNullOrWhiteSpace(destFolder)) return;
+
+        await ViewModel.MoveSelectedToFolderAsync(destFolder);
+    }
+
     private async void OnFreeUpSpaceClicked(object sender, RoutedEventArgs e)
     {
         var plan = ViewModel.CreateFreeUpSpacePlan();
