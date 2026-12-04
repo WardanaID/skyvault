@@ -503,10 +503,10 @@
                         </StackPanel>
                     </Button>
 
-                    <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnMoveSelectedClicked">
+                    <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnCopySelectedClicked">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                            <ic:VaultIcon Symbol="MoveToFolder" FontSize="13" Foreground="{ThemeResource VaultAmberBrush}" />
-                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnMoveTo, Mode=OneWay}" />
+                            <ic:VaultIcon Symbol="Copy" FontSize="13" Foreground="{ThemeResource VaultAmberBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnCopyTo, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 

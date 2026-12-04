@@ -247,21 +247,21 @@
                 <!-- Immersive Media Player + Telemetry HUD Overlay -->
                 <views:MediaViewerOverlay x:Name="MediaOverlay" Visibility="Collapsed" Canvas.ZIndex="70" />
 
-                <!-- ALWAYS-ON-TOP BOTTOM-RIGHT FLOATING TRANSFER & MOVE WIDGETS -->
+                <!-- ALWAYS-ON-TOP BOTTOM-RIGHT FLOATING TRANSFER & COPY WIDGETS -->
                 <StackPanel HorizontalAlignment="Right"
                             VerticalAlignment="Bottom"
                             Margin="0,0,22,22"
                             Spacing="12"
                             Canvas.ZIndex="85">
 
-                    <!-- 0. "Pindahkan ke" (Move / Cloud Download + Move) Progress Card -->
+                    <!-- 0. "Salin ke" (Local Copy / Cloud Download + Copy) Progress Card -->
                     <Border Width="404"
                             Padding="16,14"
                             CornerRadius="14"
                             Background="{ThemeResource VaultHudBackdropBrush}"
                             BorderBrush="{ThemeResource VaultBannerBorderBrush}"
                             BorderThickness="1"
-                            Visibility="{x:Bind ViewModel.MoveWidgetVisibility, Mode=OneWay}">
+                            Visibility="{x:Bind ViewModel.CopyWidgetVisibility, Mode=OneWay}">
                         <StackPanel Spacing="10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -274,9 +274,9 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <ic:VaultIcon Grid.Column="0" Symbol="MoveToFolder" FontSize="14" Foreground="{ThemeResource VaultAccentBrush}" />
+                                    <ic:VaultIcon Grid.Column="0" Symbol="Copy" FontSize="14" Foreground="{ThemeResource VaultAccentBrush}" />
                                     <TextBlock Grid.Column="1"
-                                               Text="{x:Bind ViewModel.MoveWidgetHeaderText, Mode=OneWay}"
+                                               Text="{x:Bind ViewModel.CopyWidgetHeaderText, Mode=OneWay}"
                                                FontSize="13"
                                                FontWeight="Bold"
                                                MaxLines="1"
@@ -285,14 +285,14 @@
 
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                     <Border Padding="8,2" CornerRadius="10" Background="#3338BDF8" VerticalAlignment="Center" Margin="0,0,4,0">
-                                        <TextBlock Text="{x:Bind ViewModel.MoveSpeedText, Mode=OneWay}"
+                                        <TextBlock Text="{x:Bind ViewModel.CopySpeedText, Mode=OneWay}"
                                                    FontSize="11"
                                                    FontWeight="Bold"
                                                    Foreground="{ThemeResource VaultAccentBrush}" />
                                     </Border>
 
-                                    <Button Command="{x:Bind ViewModel.OpenMoveDestinationFolderCommand}"
-                                            Visibility="{x:Bind ViewModel.MoveOpenFolderVisibility, Mode=OneWay}"
+                                    <Button Command="{x:Bind ViewModel.OpenCopyDestinationFolderCommand}"
+                                            Visibility="{x:Bind ViewModel.CopyOpenFolderVisibility, Mode=OneWay}"
                                             Padding="8,4"
                                             FontSize="11"
                                             ToolTipService.ToolTip="Buka Direktori Tujuan di File Explorer">
@@ -302,16 +302,16 @@
                                         </StackPanel>
                                     </Button>
 
-                                    <Button Command="{x:Bind ViewModel.CancelMoveOperationCommand}"
-                                            Visibility="{x:Bind ViewModel.MoveCancelVisibility, Mode=OneWay}"
+                                    <Button Command="{x:Bind ViewModel.CancelCopyOperationCommand}"
+                                            Visibility="{x:Bind ViewModel.CopyCancelVisibility, Mode=OneWay}"
                                             Padding="8,4"
                                             FontSize="11"
-                                            ToolTipService.ToolTip="Batalkan Pemindahan">
+                                            ToolTipService.ToolTip="Batalkan Penyalinan">
                                         <TextBlock Text="Batal" FontSize="11" />
                                     </Button>
 
-                                    <Button Command="{x:Bind ViewModel.DismissMoveWidgetCommand}"
-                                            Visibility="{x:Bind ViewModel.MoveDismissVisibility, Mode=OneWay}"
+                                    <Button Command="{x:Bind ViewModel.DismissCopyWidgetCommand}"
+                                            Visibility="{x:Bind ViewModel.CopyDismissVisibility, Mode=OneWay}"
                                             Padding="6,4"
                                             ToolTipService.ToolTip="Tutup Panel">
                                         <ic:VaultIcon Symbol="Dismiss" FontSize="11" />
@@ -326,34 +326,34 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{x:Bind ViewModel.CurrentMovingFileName, Mode=OneWay}"
+                                        <TextBlock Text="{x:Bind ViewModel.CurrentCopyingFileName, Mode=OneWay}"
                                                    FontSize="12"
                                                    FontWeight="Bold"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Grid.Column="1"
-                                                   Text="{x:Bind ViewModel.CurrentMovingPercentText, Mode=OneWay}"
+                                                   Text="{x:Bind ViewModel.CurrentCopyingPercentText, Mode=OneWay}"
                                                    FontSize="12"
                                                    FontWeight="Bold"
                                                    Foreground="{ThemeResource VaultAccentBrush}" />
                                     </Grid>
 
-                                    <TextBlock Text="{x:Bind ViewModel.CurrentMovingStageText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentCopyingStageText, Mode=OneWay}"
                                                FontSize="11"
                                                MaxLines="1"
                                                Foreground="{ThemeResource VaultPrimaryTextBrush}"
                                                TextTrimming="CharacterEllipsis" />
 
-                                    <ProgressBar Value="{x:Bind ViewModel.CurrentMovingFileProgress, Mode=OneWay}"
-                                                 IsIndeterminate="{x:Bind ViewModel.IsCurrentMoveIndeterminate, Mode=OneWay}"
+                                    <ProgressBar Value="{x:Bind ViewModel.CurrentCopyingFileProgress, Mode=OneWay}"
+                                                 IsIndeterminate="{x:Bind ViewModel.IsCurrentCopyIndeterminate, Mode=OneWay}"
                                                  Maximum="100"
                                                  Height="6" />
 
-                                    <TextBlock Text="{x:Bind ViewModel.CurrentMovingBytesText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentCopyingBytesText, Mode=OneWay}"
                                                FontSize="11"
                                                FontWeight="SemiBold"
                                                Foreground="{ThemeResource VaultSecondaryTextBrush}" />
 
-                                    <TextBlock Text="{x:Bind ViewModel.CurrentMovingDestText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentCopyingDestText, Mode=OneWay}"
                                                FontSize="10"
                                                Opacity="0.85"
                                                Foreground="{ThemeResource VaultSecondaryTextBrush}"
@@ -361,11 +361,11 @@
                                 </StackPanel>
                             </Border>
 
-                            <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.MoveBatchProgressVisibility, Mode=OneWay}">
-                                <ProgressBar Value="{x:Bind ViewModel.OverallMoveProgress, Mode=OneWay}"
+                            <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.CopyBatchProgressVisibility, Mode=OneWay}">
+                                <ProgressBar Value="{x:Bind ViewModel.OverallCopyProgress, Mode=OneWay}"
                                              Maximum="100"
                                              Height="5" />
-                                <TextBlock Text="{x:Bind ViewModel.OverallMoveSummary, Mode=OneWay}"
+                                <TextBlock Text="{x:Bind ViewModel.OverallCopySummary, Mode=OneWay}"
                                            FontSize="11"
                                            Foreground="{ThemeResource VaultSecondaryTextBrush}"
                                            TextTrimming="CharacterEllipsis" />

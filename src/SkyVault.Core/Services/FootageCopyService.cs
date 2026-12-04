@@ -4,14 +4,14 @@ using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
 
-public enum MoveItemSourceKind
+public enum CopyItemSourceKind
 {
-    LocalMove,
-    CloudDownloadAndMove,
+    LocalCopy,
+    CloudDownloadAndCopy,
     AlreadyInDestination
 }
 
-public sealed record MoveProgressReport(
+public sealed record CopyProgressReport(
     int CurrentIndex,
     int TotalCount,
     string FileName,
@@ -23,25 +23,24 @@ public sealed record MoveProgressReport(
     long BatchTotalBytes,
     double SpeedBytesPerSec);
 
-public sealed record MovedItemOutcome(
+public sealed record CopiedItemOutcome(
     UnifiedFootageItem Item,
-    MoveItemSourceKind Kind,
-    string? PreviousLocalPath,
+    CopyItemSourceKind Kind,
     string FinalFilePath,
     string? FinalSrtPath,
     string? FinalProxyPath,
     string ComputedMd5,
     long BytesTransferred);
 
-public sealed record BatchMoveResult(
+public sealed record BatchCopyResult(
     string DestinationFolder,
-    IReadOnlyList<MovedItemOutcome> Outcomes,
-    int MovedLocalCount,
+    IReadOnlyList<CopiedItemOutcome> Outcomes,
+    int CopiedLocalCount,
     int DownloadedCloudCount,
     int AlreadyThereCount,
     IReadOnlyList<(string FileName, string ErrorMessage)> Errors)
 {
-    public int SucceededCount => MovedLocalCount + DownloadedCloudCount + AlreadyThereCount;
+    public int SucceededCount => CopiedLocalCount + DownloadedCloudCount + AlreadyThereCount;
     public int FailedCount => Errors.Count;
 }
 
@@ -58,24 +57,23 @@ public delegate Task<string?> CloudCompanionSrtFetchDelegate(
     CancellationToken ct);
 
 /// <summary>
-/// Safely moves selected local drone footage (along with .SRT / .LRF / .LRV / .THM sidecars) to a target directory,
-/// or downloads Cloud-Only footage to a verified temporary file and moves it atomically into the target directory.
+/// Safely copies selected local drone footage (along with .SRT / .LRF / .LRV / .THM sidecars) to a target directory
+/// without deleting original source files, or downloads Cloud-Only footage to a verified temporary file and places it into the target directory.
 /// </summary>
-public sealed class FootageMoveService
+public sealed class FootageCopyService
 {
     private readonly CloudStreamService? _cloudStreams;
 
-    public FootageMoveService(CloudStreamService? cloudStreams = null)
+    public FootageCopyService(CloudStreamService? cloudStreams = null)
     {
         _cloudStreams = cloudStreams;
     }
 
-    public async Task<BatchMoveResult> ExecuteMoveBatchAsync(
+    public async Task<BatchCopyResult> ExecuteCopyBatchAsync(
         IReadOnlyList<UnifiedFootageItem> items,
         string destinationFolder,
         Func<UnifiedFootageItem, GoogleAccountProfile?> accountResolver,
-        Func<string, bool>? isPathActivelyUploading = null,
-        IProgress<MoveProgressReport>? progress = null,
+        IProgress<CopyProgressReport>? progress = null,
         CloudFileDownloadDelegate? customCloudDownloader = null,
         CloudCompanionSrtFetchDelegate? customCloudSrtFetcher = null,
         CancellationToken cancellationToken = default)
@@ -88,9 +86,9 @@ public sealed class FootageMoveService
         string destDirFull = Path.GetFullPath(destinationFolder);
         Directory.CreateDirectory(destDirFull);
 
-        var outcomes = new List<MovedItemOutcome>(items.Count);
+        var outcomes = new List<CopiedItemOutcome>(items.Count);
         var errors = new List<(string FileName, string ErrorMessage)>();
-        int movedLocalCount = 0;
+        int copiedLocalCount = 0;
         int downloadedCloudCount = 0;
         int alreadyThereCount = 0;
 
@@ -118,7 +116,6 @@ public sealed class FootageMoveService
                 if (hasLocalFile || hasStagingFallback)
                 {
                     string activeLocalSource = Path.GetFullPath(hasLocalFile ? item.LocalFilePath! : item.StagingFilePath!);
-                    string? previousPrimaryLocal = hasLocalFile ? activeLocalSource : null;
                     var sourceInfo = new FileInfo(activeLocalSource);
                     long actualLength = sourceInfo.Length;
                     if (itemExpectedSize <= 0) itemExpectedSize = actualLength;
@@ -128,22 +125,21 @@ public sealed class FootageMoveService
                     {
                         alreadyThereCount++;
                         completedBatchBytes += itemExpectedSize;
-                        progress?.Report(new MoveProgressReport(
+                        progress?.Report(new CopyProgressReport(
                             displayIndex,
                             totalCount,
                             item.FileName,
                             IsCloudDownload: false,
-                            StageMessage: "Sudah berada di direktori tujuan",
+                            StageMessage: "File sumber sudah berada di direktori tujuan",
                             ItemBytesProcessed: actualLength,
                             ItemTotalBytes: actualLength,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, completedBatchBytes),
                             BatchTotalBytes: batchTotalBytes,
                             SpeedBytesPerSec: 0));
 
-                        outcomes.Add(new MovedItemOutcome(
+                        outcomes.Add(new CopiedItemOutcome(
                             item,
-                            MoveItemSourceKind.AlreadyInDestination,
-                            previousPrimaryLocal,
+                            CopyItemSourceKind.AlreadyInDestination,
                             activeLocalSource,
                             item.LocalSrtPath,
                             item.LocalProxyPath,
@@ -151,9 +147,6 @@ public sealed class FootageMoveService
                             0));
                         continue;
                     }
-
-                    bool preserveSource = hasStagingFallback ||
-                                          (isPathActivelyUploading?.Invoke(activeLocalSource) ?? false);
 
                     string expectedMd5 = !string.IsNullOrWhiteSpace(item.Md5Checksum)
                         ? item.Md5Checksum
@@ -171,152 +164,112 @@ public sealed class FootageMoveService
 
                     if (alreadyIdenticalAtTarget)
                     {
-                        string? movedSrt = await MoveOrCopyCompanionIfPresentAsync(
+                        string? existingSrt = await CopyCompanionIfPresentAsync(
                             item.LocalSrtPath,
                             destDirFull,
                             targetBaseName,
                             item.CaptureTimeLocal,
-                            deleteSource: !preserveSource,
                             cancellationToken).ConfigureAwait(false);
 
-                        string? movedProxy = await MoveOrCopyCompanionIfPresentAsync(
+                        string? existingProxy = await CopyCompanionIfPresentAsync(
                             item.LocalProxyPath,
                             destDirFull,
                             targetBaseName,
                             item.CaptureTimeLocal,
-                            deleteSource: !preserveSource,
                             cancellationToken).ConfigureAwait(false);
 
-                        await MoveAdjacentThumbSidecarIfPresentAsync(
+                        await CopyAdjacentThumbSidecarIfPresentAsync(
                             activeLocalSource,
                             destDirFull,
                             targetBaseName,
                             item.CaptureTimeLocal,
-                            deleteSource: !preserveSource,
                             cancellationToken).ConfigureAwait(false);
 
-                        if (!preserveSource && File.Exists(activeLocalSource))
-                        {
-                            File.Delete(activeLocalSource);
-                        }
-
-                        movedLocalCount++;
+                        alreadyThereCount++;
                         completedBatchBytes += itemExpectedSize;
-                        progress?.Report(new MoveProgressReport(
+                        progress?.Report(new CopyProgressReport(
                             displayIndex,
                             totalCount,
                             item.FileName,
                             IsCloudDownload: false,
-                            StageMessage: "Dipindahkan ke direktori tujuan",
+                            StageMessage: "Salinan identik (MD5 cocok) sudah ada di tujuan",
                             ItemBytesProcessed: actualLength,
                             ItemTotalBytes: actualLength,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, completedBatchBytes),
                             BatchTotalBytes: batchTotalBytes,
                             SpeedBytesPerSec: 0));
 
-                        outcomes.Add(new MovedItemOutcome(
+                        outcomes.Add(new CopiedItemOutcome(
                             item,
-                            MoveItemSourceKind.LocalMove,
-                            previousPrimaryLocal,
+                            CopyItemSourceKind.AlreadyInDestination,
                             targetPath,
-                            movedSrt,
-                            movedProxy,
+                            existingSrt,
+                            existingProxy,
                             resolvedMd5,
                             0));
                         continue;
                     }
 
-                    progress?.Report(new MoveProgressReport(
+                    progress?.Report(new CopyProgressReport(
                         displayIndex,
                         totalCount,
                         item.FileName,
                         IsCloudDownload: false,
-                        StageMessage: "Memindahkan file lokal ke direktori tujuan...",
+                        StageMessage: "Menyalin file lokal ke direktori tujuan...",
                         ItemBytesProcessed: 0,
                         ItemTotalBytes: actualLength,
                         BatchBytesProcessed: completedBatchBytes,
                         BatchTotalBytes: batchTotalBytes,
                         SpeedBytesPerSec: 0));
 
-                    string finalMd5;
-                    if (!preserveSource && SameVolumeRoot(activeLocalSource, targetPath))
-                    {
-                        File.Move(activeLocalSource, targetPath);
-                        PreserveCaptureTimestampsSafe(targetPath, item.CaptureTimeLocal);
-                        finalMd5 = resolvedMd5;
-
-                        progress?.Report(new MoveProgressReport(
+                    string tempCopyPart = Path.Combine(destDirFull, $".skyvault_cp_{Guid.NewGuid():N}.part");
+                    long baseBatch = completedBatchBytes;
+                    string finalMd5 = await CopyFileToTempWithMd5AndProgressAsync(
+                        activeLocalSource,
+                        tempCopyPart,
+                        expectedMd5,
+                        p => progress?.Report(new CopyProgressReport(
                             displayIndex,
                             totalCount,
                             item.FileName,
                             IsCloudDownload: false,
-                            StageMessage: "Dipindahkan ke direktori tujuan",
-                            ItemBytesProcessed: actualLength,
-                            ItemTotalBytes: actualLength,
-                            BatchBytesProcessed: Math.Min(batchTotalBytes, completedBatchBytes + itemExpectedSize),
+                            StageMessage: "Menyalin file ke direktori tujuan...",
+                            ItemBytesProcessed: p.BytesCopied,
+                            ItemTotalBytes: p.TotalBytes,
+                            BatchBytesProcessed: Math.Min(batchTotalBytes, baseBatch + p.BytesCopied),
                             BatchTotalBytes: batchTotalBytes,
-                            SpeedBytesPerSec: 0));
-                    }
-                    else
-                    {
-                        string tempMovePart = Path.Combine(destDirFull, $".skyvault_mv_{Guid.NewGuid():N}.part");
-                        long baseBatch = completedBatchBytes;
-                        finalMd5 = await CopyFileToTempWithMd5AndProgressAsync(
-                            activeLocalSource,
-                            tempMovePart,
-                            expectedMd5,
-                            p => progress?.Report(new MoveProgressReport(
-                                displayIndex,
-                                totalCount,
-                                item.FileName,
-                                IsCloudDownload: false,
-                                StageMessage: "Memindahkan file ke direktori tujuan...",
-                                ItemBytesProcessed: p.BytesCopied,
-                                ItemTotalBytes: p.TotalBytes,
-                                BatchBytesProcessed: Math.Min(batchTotalBytes, baseBatch + p.BytesCopied),
-                                BatchTotalBytes: batchTotalBytes,
-                                SpeedBytesPerSec: p.SpeedBytesPerSec)),
-                            cancellationToken).ConfigureAwait(false);
+                            SpeedBytesPerSec: p.SpeedBytesPerSec)),
+                        cancellationToken).ConfigureAwait(false);
 
-                        PreserveCaptureTimestampsSafe(tempMovePart, item.CaptureTimeLocal);
-                        File.Move(tempMovePart, targetPath);
+                    PreserveCaptureTimestampsSafe(tempCopyPart, item.CaptureTimeLocal);
+                    File.Move(tempCopyPart, targetPath);
 
-                        if (!preserveSource && File.Exists(activeLocalSource))
-                        {
-                            File.Delete(activeLocalSource);
-                        }
-                    }
-
-                    string? finalSrt = await MoveOrCopyCompanionIfPresentAsync(
+                    string? finalSrt = await CopyCompanionIfPresentAsync(
                         item.LocalSrtPath,
                         destDirFull,
                         targetBaseName,
                         item.CaptureTimeLocal,
-                        deleteSource: !preserveSource,
                         cancellationToken).ConfigureAwait(false);
 
-                    string? finalProxy = await MoveOrCopyCompanionIfPresentAsync(
+                    string? finalProxy = await CopyCompanionIfPresentAsync(
                         item.LocalProxyPath,
                         destDirFull,
                         targetBaseName,
                         item.CaptureTimeLocal,
-                        deleteSource: !preserveSource,
                         cancellationToken).ConfigureAwait(false);
 
-                    await MoveAdjacentThumbSidecarIfPresentAsync(
+                    await CopyAdjacentThumbSidecarIfPresentAsync(
                         activeLocalSource,
                         destDirFull,
                         targetBaseName,
                         item.CaptureTimeLocal,
-                        deleteSource: !preserveSource,
                         cancellationToken).ConfigureAwait(false);
 
-                    movedLocalCount++;
+                    copiedLocalCount++;
                     completedBatchBytes += itemExpectedSize;
-                    outcomes.Add(new MovedItemOutcome(
+                    outcomes.Add(new CopiedItemOutcome(
                         item,
-                        MoveItemSourceKind.LocalMove,
-                        previousPrimaryLocal,
+                        CopyItemSourceKind.LocalCopy,
                         targetPath,
                         finalSrt,
                         finalProxy,
@@ -325,7 +278,7 @@ public sealed class FootageMoveService
                 }
                 else if (!string.IsNullOrWhiteSpace(item.CloudFileId))
                 {
-                    // Cloud-Only item: Download from Google Drive to temp .part file and move into destination!
+                    // Cloud-Only item: Download from Google Drive to temp .part file and place into destination!
                     var account = accountResolver(item)
                                   ?? throw new InvalidOperationException(
                                       $"Akun Google Drive untuk '{item.FileName}' tidak ditemukan atau belum terhubung.");
@@ -356,7 +309,7 @@ public sealed class FootageMoveService
 
                         alreadyThereCount++;
                         completedBatchBytes += itemExpectedSize;
-                        progress?.Report(new MoveProgressReport(
+                        progress?.Report(new CopyProgressReport(
                             displayIndex,
                             totalCount,
                             item.FileName,
@@ -368,10 +321,9 @@ public sealed class FootageMoveService
                             BatchTotalBytes: batchTotalBytes,
                             SpeedBytesPerSec: 0));
 
-                        outcomes.Add(new MovedItemOutcome(
+                        outcomes.Add(new CopiedItemOutcome(
                             item,
-                            MoveItemSourceKind.AlreadyInDestination,
-                            PreviousLocalPath: null,
+                            CopyItemSourceKind.AlreadyInDestination,
                             targetPath,
                             existingOrFetchedSrt,
                             FinalProxyPath: null,
@@ -383,7 +335,7 @@ public sealed class FootageMoveService
                     string tempDlPart = Path.Combine(destDirFull, $".skyvault_dl_{Guid.NewGuid():N}.part");
                     long baseBatch = completedBatchBytes;
 
-                    progress?.Report(new MoveProgressReport(
+                    progress?.Report(new CopyProgressReport(
                         displayIndex,
                         totalCount,
                         item.FileName,
@@ -404,7 +356,7 @@ public sealed class FootageMoveService
                             dl =>
                             {
                                 long effectiveBatchTotal = Math.Max(batchTotalBytes, baseBatch + dl.TotalBytes);
-                                progress?.Report(new MoveProgressReport(
+                                progress?.Report(new CopyProgressReport(
                                     displayIndex,
                                     totalCount,
                                     item.FileName,
@@ -418,12 +370,12 @@ public sealed class FootageMoveService
                             },
                             cancellationToken).ConfigureAwait(false);
 
-                        progress?.Report(new MoveProgressReport(
+                        progress?.Report(new CopyProgressReport(
                             displayIndex,
                             totalCount,
                             item.FileName,
                             IsCloudDownload: true,
-                            StageMessage: "Memindahkan hasil unduhan ke direktori tujuan...",
+                            StageMessage: "Menyimpan hasil unduhan ke direktori tujuan...",
                             ItemBytesProcessed: itemExpectedSize,
                             ItemTotalBytes: itemExpectedSize,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, baseBatch + itemExpectedSize),
@@ -445,10 +397,9 @@ public sealed class FootageMoveService
                         downloadedCloudCount++;
                         completedBatchBytes += itemExpectedSize;
 
-                        outcomes.Add(new MovedItemOutcome(
+                        outcomes.Add(new CopiedItemOutcome(
                             item,
-                            MoveItemSourceKind.CloudDownloadAndMove,
-                            PreviousLocalPath: null,
+                            CopyItemSourceKind.CloudDownloadAndCopy,
                             targetPath,
                             downloadedSrt,
                             FinalProxyPath: null,
@@ -471,16 +422,16 @@ public sealed class FootageMoveService
             }
             catch (Exception ex)
             {
-                AppDiagnosticsLogger.LogError("MoveTo", ex.Message, item.FileName, $"Dest={destDirFull}", ex);
+                AppDiagnosticsLogger.LogError("CopyTo", ex.Message, item.FileName, $"Dest={destDirFull}", ex);
                 errors.Add((item.FileName, ex.Message));
                 completedBatchBytes += itemExpectedSize;
             }
         }
 
-        return new BatchMoveResult(
+        return new BatchCopyResult(
             destDirFull,
             outcomes,
-            movedLocalCount,
+            copiedLocalCount,
             downloadedCloudCount,
             alreadyThereCount,
             errors);
@@ -577,7 +528,6 @@ public sealed class FootageMoveService
 
         string effectiveMd5 = expectedMd5;
 
-        // Check if primaryCandidate or any existing numbered candidate already holds the exact byte-for-byte MD5 match
         var existingAtPrimary = new FileInfo(primaryCandidate);
         if (expectedSizeBytes > 0 && existingAtPrimary.Length == expectedSizeBytes)
         {
@@ -681,12 +631,11 @@ public sealed class FootageMoveService
         }
     }
 
-    private static async Task<string?> MoveOrCopyCompanionIfPresentAsync(
+    private static async Task<string?> CopyCompanionIfPresentAsync(
         string? companionSourcePath,
         string destDirFull,
         string targetBaseName,
         DateTime captureTimeLocal,
-        bool deleteSource,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(companionSourcePath) || !File.Exists(companionSourcePath))
@@ -700,24 +649,8 @@ public sealed class FootageMoveService
             string ext = Path.GetExtension(srcFull);
             string destCompanion = Path.Combine(destDirFull, $"{targetBaseName}{ext}");
 
-            if (string.Equals(srcFull, destCompanion, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(srcFull, destCompanion, StringComparison.OrdinalIgnoreCase) || File.Exists(destCompanion))
             {
-                return destCompanion;
-            }
-
-            if (File.Exists(destCompanion))
-            {
-                if (deleteSource && File.Exists(srcFull))
-                {
-                    File.Delete(srcFull);
-                }
-                return destCompanion;
-            }
-
-            if (deleteSource && SameVolumeRoot(srcFull, destCompanion))
-            {
-                File.Move(srcFull, destCompanion);
-                PreserveCaptureTimestampsSafe(destCompanion, captureTimeLocal);
                 return destCompanion;
             }
 
@@ -732,12 +665,6 @@ public sealed class FootageMoveService
 
                 PreserveCaptureTimestampsSafe(tempCompanion, captureTimeLocal);
                 File.Move(tempCompanion, destCompanion);
-
-                if (deleteSource && File.Exists(srcFull))
-                {
-                    File.Delete(srcFull);
-                }
-
                 return destCompanion;
             }
             finally
@@ -747,16 +674,15 @@ public sealed class FootageMoveService
         }
         catch
         {
-            return companionSourcePath;
+            return null;
         }
     }
 
-    private static Task MoveAdjacentThumbSidecarIfPresentAsync(
+    private static Task CopyAdjacentThumbSidecarIfPresentAsync(
         string primarySourcePath,
         string destDirFull,
         string targetBaseName,
         DateTime captureTimeLocal,
-        bool deleteSource,
         CancellationToken ct)
     {
         try
@@ -772,7 +698,7 @@ public sealed class FootageMoveService
                 if (!File.Exists(thmCandidate)) return Task.CompletedTask;
             }
 
-            return MoveOrCopyCompanionIfPresentAsync(thmCandidate, destDirFull, targetBaseName, captureTimeLocal, deleteSource, ct);
+            return CopyCompanionIfPresentAsync(thmCandidate, destDirFull, targetBaseName, captureTimeLocal, ct);
         }
         catch
         {
@@ -786,14 +712,6 @@ public sealed class FootageMoveService
         string normA = Path.GetFullPath(pathA).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string normB = Path.GetFullPath(pathB).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return string.Equals(normA, normB, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool SameVolumeRoot(string pathA, string pathB)
-    {
-        string? rootA = Path.GetPathRoot(Path.GetFullPath(pathA));
-        string? rootB = Path.GetPathRoot(Path.GetFullPath(pathB));
-        return !string.IsNullOrWhiteSpace(rootA) &&
-               string.Equals(rootA, rootB, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void PreserveCaptureTimestampsSafe(string filePath, DateTime captureTimeLocal)

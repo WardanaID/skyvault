@@ -61,7 +61,7 @@ Seluruh gambar di atas saat ini menggunakan kartu *placeholder* siap pakai di da
 - **Geolokasi Otomatis dari `.SRT`**: Mengekstrak koordinat GPS penerbangan dan menerjemahkannya secara otomatis menjadi nama wilayah administratif (*Kecamatan/Daerah, Kota/Kabupaten, Provinsi*) menggunakan cache grid SQLite (`~1.1 km`) yang hemat kuota jaringan.
 - **Pratinjau Hover 5 Keyframe**: Arahkan kursor (*hover scrub*) di atas kartu video untuk melihat pratinjau bergerak 5 *keyframe* (`320×180`) baik untuk file lokal maupun ekstraksi *keyframe* langsung dari Google Drive.
 - **Filter & Pencarian Instan**: Saring berdasarkan status (*Semua*, *Belum Di-upload*, *Sudah di Cloud*, *Di Kartu Memori*), tipe media (*Video* atau *Foto & RAW*), akun Google Drive, kata kunci lokasi/nama file, serta penggeser ukuran kartu (*grid zoom*).
-- **Pindahkan ke Direktori Tujuan (Lokal & Cloud)**: Pilih satu atau beberapa klip di linimasa lalu klik **Pindahkan ke** untuk memindahkan file lokal (beserta `.SRT`/`.LRF`/`.THM`) secara langsung, atau otomatis mengunduh berverifikasi MD5 dan memindahkannya ke folder tujuan bila klip hanya tersedia di Google Drive (*Cloud-Only*).
+- **Salin ke Direktori Tujuan (Lokal & Cloud)**: Pilih satu atau beberapa klip di linimasa lalu klik **Salin ke** untuk menyalin file lokal (beserta `.SRT`/`.LRF`/`.THM`) tanpa menghapus sumbernya, atau otomatis mengunduh berverifikasi MD5 dan menyimpannya ke folder tujuan bila klip hanya tersedia di Google Drive (*Cloud-Only*).
 
 ### 2. Anti-Duplikat Cerdas Berbasis Ukuran + MD5 Checksum
 - Mencocokkan sidik jari kriptografi MD5 secara *streaming* yang di-cache di database lokal SQLite WAL.

@@ -6,18 +6,18 @@ using Xunit;
 
 namespace SkyVault.Tests;
 
-public sealed class FootageMoveServiceTests : IDisposable
+public sealed class FootageCopyServiceTests : IDisposable
 {
     private readonly string _tempRoot;
 
-    public FootageMoveServiceTests()
+    public FootageCopyServiceTests()
     {
-        _tempRoot = Path.Combine(Path.GetTempPath(), $"SkyVault_MoveTest_{Guid.NewGuid():N}");
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"SkyVault_CopyTest_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempRoot);
     }
 
     [Fact]
-    public async Task MoveBatch_LocalFileWithSidecars_MovesPrimarySrtAndProxy_AndRemovesOriginal()
+    public async Task CopyBatch_LocalFileWithSidecars_CopiesPrimarySrtAndProxy_AndPreservesOriginalSource()
     {
         string srcDir = Path.Combine(_tempRoot, "SourceCard");
         string dstDir = Path.Combine(_tempRoot, "DestFolder");
@@ -49,13 +49,13 @@ public sealed class FootageMoveServiceTests : IDisposable
             SyncStatus = FootageSyncStatus.LocalOnly
         };
 
-        var service = new FootageMoveService();
-        var result = await service.ExecuteMoveBatchAsync(
+        var service = new FootageCopyService();
+        var result = await service.ExecuteCopyBatchAsync(
             [item],
             dstDir,
             _ => null);
 
-        Assert.Equal(1, result.MovedLocalCount);
+        Assert.Equal(1, result.CopiedLocalCount);
         Assert.Equal(0, result.DownloadedCloudCount);
         Assert.Equal(0, result.FailedCount);
 
@@ -68,13 +68,15 @@ public sealed class FootageMoveServiceTests : IDisposable
         Assert.True(File.Exists(dstLrf));
         Assert.Equal(videoBytes, await File.ReadAllBytesAsync(dstMp4));
 
-        Assert.False(File.Exists(srcMp4));
-        Assert.False(File.Exists(srcSrt));
-        Assert.False(File.Exists(srcLrf));
+        // Original source files MUST remain strictly untouched!
+        Assert.True(File.Exists(srcMp4));
+        Assert.True(File.Exists(srcSrt));
+        Assert.True(File.Exists(srcLrf));
+        Assert.Equal(videoBytes, await File.ReadAllBytesAsync(srcMp4));
     }
 
     [Fact]
-    public async Task MoveBatch_CloudOnlyItem_DownloadsAndMovesToDestination_WithCompanionSrt()
+    public async Task CopyBatch_CloudOnlyItem_DownloadsAndSavesToDestination_WithCompanionSrt()
     {
         string dstDir = Path.Combine(_tempRoot, "CloudExport");
         string cacheDir = Path.Combine(_tempRoot, "SrtCache");
@@ -110,14 +112,14 @@ public sealed class FootageMoveServiceTests : IDisposable
             AuthProvider = "Rclone"
         };
 
-        var reports = new List<MoveProgressReport>();
-        var service = new FootageMoveService();
+        var reports = new List<CopyProgressReport>();
+        var service = new FootageCopyService();
 
-        var result = await service.ExecuteMoveBatchAsync(
+        var result = await service.ExecuteCopyBatchAsync(
             [cloudItem],
             dstDir,
             _ => account,
-            progress: new Progress<MoveProgressReport>(r => reports.Add(r)),
+            progress: new Progress<CopyProgressReport>(r => reports.Add(r)),
             customCloudDownloader: async (_, _, tempPath, onProgress, ct) =>
             {
                 await File.WriteAllBytesAsync(tempPath, cloudVideoBytes, ct);
@@ -126,7 +128,7 @@ public sealed class FootageMoveServiceTests : IDisposable
             },
             customCloudSrtFetcher: (_, _, _) => Task.FromResult<string?>(cachedSrtFile));
 
-        Assert.Equal(0, result.MovedLocalCount);
+        Assert.Equal(0, result.CopiedLocalCount);
         Assert.Equal(1, result.DownloadedCloudCount);
         Assert.Equal(0, result.FailedCount);
 
@@ -140,7 +142,7 @@ public sealed class FootageMoveServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task MoveBatch_CollisionWithDifferentMd5_CreatesNumberedFileWithoutDataLoss()
+    public async Task CopyBatch_CollisionWithDifferentMd5_CreatesNumberedCopyAndPreservesBothOriginalAndExisting()
     {
         string srcDir = Path.Combine(_tempRoot, "NewFlight");
         string dstDir = Path.Combine(_tempRoot, "Archive");
@@ -172,35 +174,40 @@ public sealed class FootageMoveServiceTests : IDisposable
             SyncStatus = FootageSyncStatus.LocalOnly
         };
 
-        var service = new FootageMoveService();
-        var result = await service.ExecuteMoveBatchAsync([item], dstDir, _ => null);
+        var service = new FootageCopyService();
+        var result = await service.ExecuteCopyBatchAsync([item], dstDir, _ => null);
 
-        Assert.Equal(1, result.MovedLocalCount);
+        Assert.Equal(1, result.CopiedLocalCount);
         Assert.Equal(0, result.FailedCount);
 
-        // Existing file strictly untouched
+        // Existing destination file & original source file both strictly untouched
         Assert.Equal(existingBytes, await File.ReadAllBytesAsync(existingMp4));
+        Assert.True(File.Exists(srcMp4));
+        Assert.Equal(incomingBytes, await File.ReadAllBytesAsync(srcMp4));
 
-        // Incoming file & companion .SRT moved safely with " (1)" suffix
+        // Incoming file & companion .SRT copied safely with " (1)" suffix
         string suffixedMp4 = Path.Combine(dstDir, "DJI_0001 (1).MP4");
         string suffixedSrt = Path.Combine(dstDir, "DJI_0001 (1).SRT");
         Assert.True(File.Exists(suffixedMp4));
         Assert.True(File.Exists(suffixedSrt));
         Assert.Equal(incomingBytes, await File.ReadAllBytesAsync(suffixedMp4));
-        Assert.False(File.Exists(srcMp4));
     }
 
     [Fact]
-    public async Task MoveBatch_ActiveUploadingLocalFile_CopiesToDestinationAndPreservesSourceStream()
+    public async Task CopyBatch_IdenticalMd5AlreadyAtDestination_SkipsRedundantCopy()
     {
-        string srcDir = Path.Combine(_tempRoot, "UploadingCard");
-        string dstDir = Path.Combine(_tempRoot, "EditFolder");
+        string srcDir = Path.Combine(_tempRoot, "Card");
+        string dstDir = Path.Combine(_tempRoot, "Target");
         Directory.CreateDirectory(srcDir);
+        Directory.CreateDirectory(dstDir);
+
+        byte[] content = Encoding.UTF8.GetBytes("IDENTICAL_VIDEO_BYTES_ALREADY_IN_TARGET");
+        string md5 = Convert.ToHexString(MD5.HashData(content)).ToLowerInvariant();
 
         string srcMp4 = Path.Combine(srcDir, "DJI_0077.MP4");
-        byte[] content = Encoding.UTF8.GetBytes("CURRENTLY_UPLOADING_STREAM_CONTENT");
+        string dstMp4 = Path.Combine(dstDir, "DJI_0077.MP4");
         await File.WriteAllBytesAsync(srcMp4, content);
-        string md5 = Convert.ToHexString(MD5.HashData(content)).ToLowerInvariant();
+        await File.WriteAllBytesAsync(dstMp4, content);
 
         var item = new UnifiedFootageItem
         {
@@ -210,19 +217,16 @@ public sealed class FootageMoveServiceTests : IDisposable
             SizeBytes = content.Length,
             Md5Checksum = md5,
             LocalFilePath = srcMp4,
-            SyncStatus = FootageSyncStatus.Uploading
+            SyncStatus = FootageSyncStatus.LocalOnly
         };
 
-        var service = new FootageMoveService();
-        var result = await service.ExecuteMoveBatchAsync(
-            [item],
-            dstDir,
-            _ => null,
-            isPathActivelyUploading: _ => true);
+        var service = new FootageCopyService();
+        var result = await service.ExecuteCopyBatchAsync([item], dstDir, _ => null);
 
-        Assert.Equal(1, result.MovedLocalCount);
-        Assert.True(File.Exists(Path.Combine(dstDir, "DJI_0077.MP4")));
-        Assert.True(File.Exists(srcMp4)); // Preserved because active upload is streaming from it!
+        Assert.Equal(0, result.CopiedLocalCount);
+        Assert.Equal(1, result.AlreadyThereCount);
+        Assert.True(File.Exists(srcMp4));
+        Assert.True(File.Exists(dstMp4));
     }
 
     public void Dispose()

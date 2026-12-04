@@ -215,7 +215,7 @@ public sealed partial class MainWindow : Window
                 int remaining = ViewModel.RunningAndQueuedJobs.Count;
                 string activeSummary = remaining > 0
                     ? $"Saat ini SkyVault masih meng-upload {remaining} klip footage ke Google Drive ({ViewModel.OverallQueueSummary}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses transfer yang sedang berjalan."
-                    : $"Saat ini SkyVault masih menjalankan proses pemindahan / pengunduhan file ({ViewModel.MoveWidgetHeaderText}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses tersebut.";
+                    : $"Saat ini SkyVault masih menjalankan proses penyalinan / pengunduhan file ({ViewModel.CopyWidgetHeaderText}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses tersebut.";
 
                 var warnDialog = new ContentDialog
                 {
