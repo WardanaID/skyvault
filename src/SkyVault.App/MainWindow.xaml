@@ -248,20 +248,27 @@
                 <views:MediaViewerOverlay x:Name="MediaOverlay" Visibility="Collapsed" Canvas.ZIndex="70" />
 
                 <!-- ALWAYS-ON-TOP BOTTOM-RIGHT FLOATING TRANSFER & COPY WIDGETS -->
-                <StackPanel HorizontalAlignment="Right"
+                <StackPanel x:Name="BottomRightHudStack"
+                            HorizontalAlignment="Right"
                             VerticalAlignment="Bottom"
                             Margin="0,0,22,22"
                             Spacing="12"
                             Canvas.ZIndex="85">
+                    <StackPanel.ChildrenTransitions>
+                        <TransitionCollection>
+                            <RepositionThemeTransition IsStaggeringEnabled="False" />
+                        </TransitionCollection>
+                    </StackPanel.ChildrenTransitions>
 
                     <!-- 0. "Salin ke" (Local Copy / Cloud Download + Copy) Progress Card -->
-                    <Border Width="404"
+                    <Border x:Name="CopyProgressCard"
+                            Width="404"
                             Padding="16,14"
                             CornerRadius="14"
                             Background="{ThemeResource VaultHudBackdropBrush}"
                             BorderBrush="{ThemeResource VaultBannerBorderBrush}"
                             BorderThickness="1"
-                            Visibility="{x:Bind ViewModel.CopyWidgetVisibility, Mode=OneWay}">
+                            Visibility="Collapsed">
                         <StackPanel Spacing="10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -373,14 +380,16 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 1. Expanded Upload Progress Card -->
-                    <Border Width="404"
-                            Padding="16,14"
-                            CornerRadius="14"
-                            Background="{ThemeResource VaultHudBackdropBrush}"
-                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
-                            BorderThickness="1"
-                            Visibility="{x:Bind ViewModel.ExpandedUploadCardVisibility, Mode=OneWay}">
+                    <!-- 1 & 2. Upload Progress Card + Minimized Pill Slot -->
+                    <Grid HorizontalAlignment="Right">
+                        <Border x:Name="ExpandedUploadCard"
+                                Width="404"
+                                Padding="16,14"
+                                CornerRadius="14"
+                                Background="{ThemeResource VaultHudBackdropBrush}"
+                                BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                                BorderThickness="1"
+                                Visibility="Collapsed">
                         <StackPanel Spacing="10">
                             <!-- Card Header -->
                             <Grid>
@@ -537,33 +546,37 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 2. Minimized Compact Floating Pill -->
-                    <Button Command="{x:Bind ViewModel.ToggleUploadWidgetMinimizeCommand}"
-                            Padding="14,9"
-                            CornerRadius="22"
-                            Background="{ThemeResource VaultHudBackdropBrush}"
-                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
-                            BorderThickness="1"
-                            Visibility="{x:Bind ViewModel.MinimizedUploadPillVisibility, Mode=OneWay}"
-                            ToolTipService.ToolTip="Klik untuk memperbesar kartu progres upload">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
-                            <TextBlock Text="{x:Bind ViewModel.CurrentUploadingPercentText, Mode=OneWay}"
-                                       FontSize="12"
-                                       FontWeight="Bold"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Text="{x:Bind ViewModel.ActiveSpeedText, Mode=OneWay}"
-                                       FontSize="12"
-                                       FontWeight="Bold"
-                                       Foreground="{ThemeResource VaultAccentBrush}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Text="{x:Bind ViewModel.EtaText, Mode=OneWay}"
-                                       FontSize="11"
-                                       Foreground="{ThemeResource VaultSecondaryTextBrush}"
-                                       VerticalAlignment="Center" />
-                            <ic:VaultIcon Symbol="ChevronUp" FontSize="12" />
-                        </StackPanel>
-                    </Button>
+                        <!-- Minimized Compact Floating Pill -->
+                        <Button x:Name="MinimizedUploadPill"
+                                Command="{x:Bind ViewModel.ToggleUploadWidgetMinimizeCommand}"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Bottom"
+                                Padding="14,9"
+                                CornerRadius="22"
+                                Background="{ThemeResource VaultHudBackdropBrush}"
+                                BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                                BorderThickness="1"
+                                Visibility="Collapsed"
+                                ToolTipService.ToolTip="Klik untuk memperbesar kartu progres upload">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.CurrentUploadingPercentText, Mode=OneWay}"
+                                           FontSize="12"
+                                           FontWeight="Bold"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind ViewModel.ActiveSpeedText, Mode=OneWay}"
+                                           FontSize="12"
+                                           FontWeight="Bold"
+                                           Foreground="{ThemeResource VaultAccentBrush}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind ViewModel.EtaText, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                           VerticalAlignment="Center" />
+                                <ic:VaultIcon Symbol="ChevronUp" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
                 </StackPanel>
 
                 <!-- Non-intrusive Toast InfoBar (Centered bottom so it never overlaps the Right Upload Card) -->

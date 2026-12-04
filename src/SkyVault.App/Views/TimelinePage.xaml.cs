@@ -42,6 +42,11 @@ public sealed partial class TimelinePage : Page
             App.MainAppWindow.Activated -= OnHostWindowActivated;
             App.MainAppWindow.Activated += OnHostWindowActivated;
         }
+
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        CompositionMotionHelper.SyncFloatingImmediate(FloatingSelectionBar, ViewModel.HasSelection);
+
         PopulateAccountFilterDropdown();
     }
 
@@ -51,7 +56,26 @@ public sealed partial class TimelinePage : Page
         {
             App.MainAppWindow.Activated -= OnHostWindowActivated;
         }
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         StopActiveHoverPreview();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.HasSelection))
+        {
+            ViewModel.RunOnUi(() =>
+            {
+                CompositionMotionHelper.SetFloatingVisibleAnimated(
+                    FloatingSelectionBar,
+                    ViewModel.HasSelection,
+                    offsetX: 0f,
+                    offsetY: 22f,
+                    hiddenScale: 0.95f,
+                    enterDurationMs: 225,
+                    exitDurationMs: 160);
+            });
+        }
     }
 
     private void OnHostWindowActivated(object sender, WindowActivatedEventArgs args)

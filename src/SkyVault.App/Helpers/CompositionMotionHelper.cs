@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 
@@ -6,6 +7,13 @@ namespace SkyVault.App.Helpers;
 
 public static class CompositionMotionHelper
 {
+    private sealed class FloatingAnimState
+    {
+        public int Version;
+        public bool IsShowing;
+    }
+
+    private static readonly ConditionalWeakTable<UIElement, FloatingAnimState> FloatingStates = new();
     public static void AnimateCardScale(UIElement element, float targetScale)
     {
         var visual = ElementCompositionPreview.GetElementVisual(element);
@@ -128,5 +136,148 @@ public static class CompositionMotionHelper
 
         visual.StartAnimation("Translation", slide);
         visual.StartAnimation("Opacity", fade);
+    }
+
+    /// <summary>
+    /// Smoothly animates a floating pill or HUD notification card in and out on the GPU compositor,
+    /// safely cancelling any in-flight hide animation if re-shown mid-transition.
+    /// </summary>
+    public static async void SetFloatingVisibleAnimated(
+        UIElement element,
+        bool shouldShow,
+        float offsetX = 0f,
+        float offsetY = 20f,
+        float hiddenScale = 0.96f,
+        int enterDurationMs = 230,
+        int exitDurationMs = 165)
+    {
+        var state = FloatingStates.GetOrCreateValue(element);
+
+        if (shouldShow)
+        {
+            if (element.Visibility == Visibility.Visible && state.IsShowing)
+            {
+                return;
+            }
+
+            int myVersion = ++state.Version;
+            state.IsShowing = true;
+
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            element.IsHitTestVisible = true;
+            element.Visibility = Visibility.Visible;
+
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            UpdateVisualCenterPoint(element, visual);
+            var compositor = visual.Compositor;
+
+            var easeOut = compositor.CreateCubicBezierEasingFunction(
+                new Vector2(0.16f, 1.0f),
+                new Vector2(0.30f, 1.0f));
+
+            var transAnim = compositor.CreateVector3KeyFrameAnimation();
+            transAnim.InsertKeyFrame(0.0f, new Vector3(offsetX, offsetY, 0f));
+            transAnim.InsertKeyFrame(1.0f, Vector3.Zero, easeOut);
+            transAnim.Duration = TimeSpan.FromMilliseconds(enterDurationMs);
+
+            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnim.InsertKeyFrame(0.0f, new Vector3(hiddenScale, hiddenScale, 1.0f));
+            scaleAnim.InsertKeyFrame(1.0f, Vector3.One, easeOut);
+            scaleAnim.Duration = TimeSpan.FromMilliseconds(enterDurationMs);
+
+            var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
+            fadeAnim.InsertKeyFrame(0.0f, 0.0f);
+            fadeAnim.InsertKeyFrame(1.0f, 1.0f, easeOut);
+            fadeAnim.Duration = TimeSpan.FromMilliseconds(Math.Max(120, enterDurationMs - 30));
+
+            visual.StartAnimation("Translation", transAnim);
+            visual.StartAnimation("Scale", scaleAnim);
+            visual.StartAnimation("Opacity", fadeAnim);
+            _ = myVersion;
+        }
+        else
+        {
+            if (element.Visibility == Visibility.Collapsed || !state.IsShowing)
+            {
+                state.IsShowing = false;
+                return;
+            }
+
+            int myVersion = ++state.Version;
+            state.IsShowing = false;
+            element.IsHitTestVisible = false;
+
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            UpdateVisualCenterPoint(element, visual);
+            var compositor = visual.Compositor;
+
+            var easeIn = compositor.CreateCubicBezierEasingFunction(
+                new Vector2(0.40f, 0.0f),
+                new Vector2(1.0f, 1.0f));
+
+            var transAnim = compositor.CreateVector3KeyFrameAnimation();
+            transAnim.InsertKeyFrame(1.0f, new Vector3(offsetX * 0.75f, offsetY * 0.8f, 0f), easeIn);
+            transAnim.Duration = TimeSpan.FromMilliseconds(exitDurationMs);
+
+            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnim.InsertKeyFrame(1.0f, new Vector3(hiddenScale, hiddenScale, 1.0f), easeIn);
+            scaleAnim.Duration = TimeSpan.FromMilliseconds(exitDurationMs);
+
+            var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
+            fadeAnim.InsertKeyFrame(1.0f, 0.0f, easeIn);
+            fadeAnim.Duration = TimeSpan.FromMilliseconds(exitDurationMs);
+
+            visual.StartAnimation("Translation", transAnim);
+            visual.StartAnimation("Scale", scaleAnim);
+            visual.StartAnimation("Opacity", fadeAnim);
+
+            await Task.Delay(exitDurationMs);
+            if (state.Version != myVersion || state.IsShowing)
+            {
+                return;
+            }
+
+            element.Visibility = Visibility.Collapsed;
+            element.IsHitTestVisible = true;
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Scale");
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1.0f;
+            visual.Scale = Vector3.One;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        }
+    }
+
+    public static void SyncFloatingImmediate(UIElement element, bool isVisible)
+    {
+        var state = FloatingStates.GetOrCreateValue(element);
+        state.Version++;
+        state.IsShowing = isVisible;
+        element.IsHitTestVisible = isVisible;
+        element.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Scale");
+        visual.StopAnimation("Opacity");
+        visual.Opacity = 1.0f;
+        visual.Scale = Vector3.One;
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+    }
+
+    private static void UpdateVisualCenterPoint(UIElement element, Microsoft.UI.Composition.Visual visual)
+    {
+        if (element is FrameworkElement fe)
+        {
+            double w = fe.ActualWidth > 0
+                ? fe.ActualWidth
+                : (!double.IsNaN(fe.Width) && fe.Width > 0 ? fe.Width : 320.0);
+            double h = fe.ActualHeight > 0
+                ? fe.ActualHeight
+                : (!double.IsNaN(fe.Height) && fe.Height > 0 ? fe.Height : 56.0);
+            visual.CenterPoint = new Vector3((float)(w / 2.0), (float)(h / 2.0), 0f);
+        }
     }
 }

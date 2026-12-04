@@ -478,7 +478,7 @@
                     Background="{ThemeResource VaultHudBackdropBrush}"
                     BorderBrush="{ThemeResource VaultBannerBorderBrush}"
                     BorderThickness="1"
-                    Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                    Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <Button Click="OnClearSelectionClicked" Padding="8,5" CornerRadius="14">
                         <StackPanel Orientation="Horizontal" Spacing="6">

@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using SkyVault.App.Helpers;
 using SkyVault.App.ViewModels;
 using SkyVault.App.Views;
 using SkyVault.Core.Models;
@@ -43,9 +44,59 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += OnAppWindowClosing;
 
         ViewModel.ToastMessageRaised += (_, msg) => ShowToast(msg);
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         MediaOverlay.CloseRequested += OnMediaOverlayCloseRequested;
 
         ContentFrame.Navigate(typeof(TimelinePage), null, new SuppressNavigationTransitionInfo());
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.IsCopyWidgetVisible) or nameof(MainViewModel.CopyWidgetVisibility))
+        {
+            ViewModel.RunOnUi(() =>
+            {
+                CompositionMotionHelper.SetFloatingVisibleAnimated(
+                    CopyProgressCard,
+                    ViewModel.IsCopyWidgetVisible,
+                    offsetX: 16f,
+                    offsetY: 18f,
+                    hiddenScale: 0.96f,
+                    enterDurationMs: 240,
+                    exitDurationMs: 165);
+            });
+        }
+        else if (e.PropertyName is nameof(MainViewModel.IsUploadWidgetVisible)
+                 or nameof(MainViewModel.IsUploadWidgetMinimized)
+                 or nameof(MainViewModel.ExpandedUploadCardVisibility)
+                 or nameof(MainViewModel.MinimizedUploadPillVisibility))
+        {
+            ViewModel.RunOnUi(UpdateUploadFloatingWidgetsAnimated);
+        }
+    }
+
+    private void UpdateUploadFloatingWidgetsAnimated()
+    {
+        bool showExpanded = ViewModel.IsUploadWidgetVisible && !ViewModel.IsUploadWidgetMinimized;
+        bool showMinimized = ViewModel.IsUploadWidgetVisible && ViewModel.IsUploadWidgetMinimized;
+
+        CompositionMotionHelper.SetFloatingVisibleAnimated(
+            ExpandedUploadCard,
+            showExpanded,
+            offsetX: 16f,
+            offsetY: 18f,
+            hiddenScale: 0.96f,
+            enterDurationMs: 240,
+            exitDurationMs: 165);
+
+        CompositionMotionHelper.SetFloatingVisibleAnimated(
+            MinimizedUploadPill,
+            showMinimized,
+            offsetX: 10f,
+            offsetY: 14f,
+            hiddenScale: 0.94f,
+            enterDurationMs: 215,
+            exitDurationMs: 150);
     }
 
     private void TryApplyMicaBackdrop()
@@ -184,6 +235,7 @@ public sealed partial class MainWindow : Window
         AppToastBar.Title = "SkyVault";
         AppToastBar.Message = message;
         AppToastBar.IsOpen = true;
+        CompositionMotionHelper.AnimateSlideEntrance(AppToastBar, fromOffsetY: 14f, durationMs: 210);
 
         _toastTimer?.Stop();
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
