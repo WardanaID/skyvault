@@ -19,7 +19,8 @@
             <SolidColorBrush x:Key="VaultEmeraldBrush" Color="#10B981" />
             <SolidColorBrush x:Key="VaultAmberBrush" Color="#F59E0B" />
             <SolidColorBrush x:Key="VaultDangerBrush" Color="#EF4444" />
-            <SolidColorBrush x:Key="VaultHudBackdropBrush" Color="#CC090D16" />
+            <SolidColorBrush x:Key="VaultHudBackdropBrush" Color="#E8090D16" />
+            <SolidColorBrush x:Key="VaultToastBackdropBrush" Color="#F60B1220" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
@@ -37,7 +38,8 @@
             <SolidColorBrush x:Key="VaultEmeraldBrush" Color="#059669" />
             <SolidColorBrush x:Key="VaultAmberBrush" Color="#D97706" />
             <SolidColorBrush x:Key="VaultDangerBrush" Color="#DC2626" />
-            <SolidColorBrush x:Key="VaultHudBackdropBrush" Color="#DD0F172A" />
+            <SolidColorBrush x:Key="VaultHudBackdropBrush" Color="#F2F8FAFC" />
+            <SolidColorBrush x:Key="VaultToastBackdropBrush" Color="#F8FFFFFF" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 

@@ -579,15 +579,65 @@
                     </Grid>
                 </StackPanel>
 
-                <!-- Non-intrusive Toast InfoBar (Centered bottom so it never overlaps the Right Upload Card) -->
-                <InfoBar x:Name="AppToastBar"
-                         VerticalAlignment="Bottom"
-                         HorizontalAlignment="Center"
-                         Width="460"
-                         Margin="0,0,0,22"
-                         Canvas.ZIndex="95"
-                         IsOpen="False"
-                         Severity="Informational" />
+                <!-- High-Contrast Floating Toast Card (Centered bottom, solid backdrop, smooth entrance/exit) -->
+                <Border x:Name="AppToastCard"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Center"
+                        MinWidth="320"
+                        MaxWidth="540"
+                        Margin="0,0,0,22"
+                        Padding="14,11"
+                        CornerRadius="14"
+                        Background="{ThemeResource VaultToastBackdropBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1.2"
+                        Canvas.ZIndex="95"
+                        Visibility="Collapsed">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0"
+                                Width="28"
+                                Height="28"
+                                CornerRadius="14"
+                                VerticalAlignment="Center"
+                                Background="#2838BDF8">
+                            <ic:VaultIcon Symbol="Info"
+                                          FontSize="14"
+                                          Foreground="{ThemeResource VaultAccentBrush}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="SkyVault"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{ThemeResource VaultAccentBrush}" />
+                            <TextBlock x:Name="AppToastMessageText"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                       TextWrapping="Wrap"
+                                       MaxWidth="430" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2"
+                                Click="OnDismissToastClicked"
+                                Padding="6,4"
+                                CornerRadius="8"
+                                VerticalAlignment="Center"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                ToolTipService.ToolTip="Tutup Notifikasi">
+                            <ic:VaultIcon Symbol="Dismiss" FontSize="11" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                        </Button>
+                    </Grid>
+                </Border>
             </Grid>
         </NavigationView>
     </Grid>

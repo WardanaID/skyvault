@@ -232,19 +232,35 @@ public sealed partial class MainWindow : Window
 
     public void ShowToast(string message)
     {
-        AppToastBar.Title = "SkyVault";
-        AppToastBar.Message = message;
-        AppToastBar.IsOpen = true;
-        CompositionMotionHelper.AnimateSlideEntrance(AppToastBar, fromOffsetY: 14f, durationMs: 210);
+        AppToastMessageText.Text = message;
+        CompositionMotionHelper.SetFloatingVisibleAnimated(
+            AppToastCard,
+            shouldShow: true,
+            offsetX: 0f,
+            offsetY: 18f,
+            hiddenScale: 0.96f,
+            enterDurationMs: 220,
+            exitDurationMs: 160);
 
         _toastTimer?.Stop();
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _toastTimer.Tick += (_, _) =>
-        {
-            AppToastBar.IsOpen = false;
-            _toastTimer.Stop();
-        };
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.8) };
+        _toastTimer.Tick += (_, _) => DismissToast();
         _toastTimer.Start();
+    }
+
+    private void OnDismissToastClicked(object sender, RoutedEventArgs e) => DismissToast();
+
+    private void DismissToast()
+    {
+        _toastTimer?.Stop();
+        CompositionMotionHelper.SetFloatingVisibleAnimated(
+            AppToastCard,
+            shouldShow: false,
+            offsetX: 0f,
+            offsetY: 16f,
+            hiddenScale: 0.96f,
+            enterDurationMs: 220,
+            exitDurationMs: 160);
     }
 
     private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
