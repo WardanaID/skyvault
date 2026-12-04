@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace SkyVault.App.Helpers;
@@ -56,6 +57,82 @@ public static class NativeFileDialogs
             new COMDLG_FILTERSPEC { pszName = "Media Drone (*.mp4;*.mov;*.jpg;*.dng;*.srt)", pszSpec = "*.mp4;*.mov;*.jpg;*.jpeg;*.dng;*.srt" }
         };
         return ShowDialogInternal(ownerHwnd, title, pickFolder: false, specs);
+    }
+
+    /// <summary>
+    /// Launches Windows Explorer on an MTA ThreadPool worker using direct CreateProcessW (UseShellExecute = false)
+    /// so ShellExecuteExW / COM STA modal message pumping NEVER runs on or wedges the WinUI 3 DispatcherQueue thread.
+    /// </summary>
+    public static void OpenFolderInExplorerOffThread(string? folderPath, string? highlightFilePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath)) return;
+        string capturedFolder = folderPath;
+        string? capturedFile = highlightFilePath;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // Let WinUI 3 finish PointerReleased, ReleasePointerCapture, and ToolTip popup teardown cleanly before Explorer steals foreground focus
+                await Task.Delay(45).ConfigureAwait(false);
+
+                string explorerExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                if (!File.Exists(explorerExe))
+                {
+                    explorerExe = "explorer.exe";
+                }
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = explorerExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = false
+                };
+
+                if (!string.IsNullOrWhiteSpace(capturedFile) && File.Exists(capturedFile))
+                {
+                    psi.Arguments = $"/select,\"{Path.GetFullPath(capturedFile)}\"";
+                }
+                else if (Directory.Exists(capturedFolder))
+                {
+                    psi.ArgumentList.Add(Path.GetFullPath(capturedFolder));
+                }
+                else
+                {
+                    return;
+                }
+
+                using var proc = Process.Start(psi);
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    /// <summary>
+    /// Opens an external HTTP/HTTPS URL on an MTA ThreadPool worker so ShellExecuteExW never pumps messages on the WinUI 3 STA thread.
+    /// </summary>
+    public static void OpenUrlOffThread(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        string capturedUrl = url;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(45).ConfigureAwait(false);
+                using var proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = capturedUrl,
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+            }
+        });
     }
 
     private static string? ShowDialogInternal(IntPtr ownerHwnd, string title, bool pickFolder, COMDLG_FILTERSPEC[]? filters)

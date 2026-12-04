@@ -418,18 +418,7 @@ public sealed partial class DriveExplorerPage : Page
     {
         if (FilesListView.SelectedItem is DriveExplorerItem item && !string.IsNullOrWhiteSpace(item.WebViewLink))
         {
-            try
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = item.WebViewLink,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                ViewModel.RaiseToast($"Gagal membuka browser: {ex.Message}");
-            }
+            NativeFileDialogs.OpenUrlOffThread(item.WebViewLink);
         }
     }
 

@@ -32,12 +32,34 @@ public sealed partial class TimelinePage : Page
         _isPageConstructed = true;
 
         Loaded += OnPageLoaded;
-        Unloaded += (_, _) => StopActiveHoverPreview();
+        Unloaded += OnPageUnloaded;
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        if (App.MainAppWindow is not null)
+        {
+            App.MainAppWindow.Activated -= OnHostWindowActivated;
+            App.MainAppWindow.Activated += OnHostWindowActivated;
+        }
         PopulateAccountFilterDropdown();
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (App.MainAppWindow is not null)
+        {
+            App.MainAppWindow.Activated -= OnHostWindowActivated;
+        }
+        StopActiveHoverPreview();
+    }
+
+    private void OnHostWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            StopActiveHoverPreview();
+        }
     }
 
     private void PopulateAccountFilterDropdown()

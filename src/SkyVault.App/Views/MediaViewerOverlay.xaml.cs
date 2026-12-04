@@ -801,18 +801,7 @@ public sealed partial class MediaViewerOverlay : UserControl
     {
         if (!string.IsNullOrWhiteSpace(_currentItem?.CloudWebViewLink))
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = _currentItem.CloudWebViewLink,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                _viewModel?.RaiseToast($"Gagal membuka browser: {ex.Message}");
-            }
+            Helpers.NativeFileDialogs.OpenUrlOffThread(_currentItem.CloudWebViewLink);
         }
     }
 

@@ -148,17 +148,6 @@ public sealed partial class AppUpdateDialog : ContentDialog
 
     private static void OpenUrlInBrowser(string? url)
     {
-        if (string.IsNullOrWhiteSpace(url)) return;
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true
-            });
-        }
-        catch
-        {
-        }
+        Helpers.NativeFileDialogs.OpenUrlOffThread(url);
     }
 }

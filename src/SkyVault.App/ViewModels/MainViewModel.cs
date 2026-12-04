@@ -221,6 +221,12 @@ public sealed partial class MainViewModel : ObservableObject
     private string _lastCopyDestinationFolder = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CopyOpenFolderVisibility))]
+    private bool _canOpenCopyDestination;
+
+    private string? _lastCopiedHighlightFilePath;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CopyBatchProgressVisibility))]
     private bool _hasMultipleCopyItems;
 
@@ -228,7 +234,7 @@ public sealed partial class MainViewModel : ObservableObject
     public Visibility CopyCancelVisibility => IsCopyRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CopyDismissVisibility => !IsCopyRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CopyOpenFolderVisibility =>
-        (!IsCopyRunning && !string.IsNullOrWhiteSpace(LastCopyDestinationFolder) && Directory.Exists(LastCopyDestinationFolder))
+        (!IsCopyRunning && CanOpenCopyDestination && !string.IsNullOrWhiteSpace(LastCopyDestinationFolder))
             ? Visibility.Visible
             : Visibility.Collapsed;
     public Visibility CopyBatchProgressVisibility => HasMultipleCopyItems ? Visibility.Visible : Visibility.Collapsed;
@@ -395,23 +401,12 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void OpenCopyDestinationFolder()
     {
-        if (string.IsNullOrWhiteSpace(LastCopyDestinationFolder) || !Directory.Exists(LastCopyDestinationFolder))
+        if (string.IsNullOrWhiteSpace(LastCopyDestinationFolder))
         {
             return;
         }
 
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = LastCopyDestinationFolder,
-                UseShellExecute = true
-            });
-        }
-        catch (Exception ex)
-        {
-            RaiseToast($"Gagal membuka folder tujuan: {ex.Message}");
-        }
+        Helpers.NativeFileDialogs.OpenFolderInExplorerOffThread(LastCopyDestinationFolder, _lastCopiedHighlightFilePath);
     }
 
     public Task InitializeInBackgroundAsync()
@@ -1507,6 +1502,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         IsCopyRunning = true;
         IsCopyWidgetVisible = true;
+        CanOpenCopyDestination = false;
+        _lastCopiedHighlightFilePath = null;
         LastCopyDestinationFolder = destFull;
         HasMultipleCopyItems = selectedItems.Count > 1;
         CopyWidgetHeaderText = anyCloudOnly
@@ -1604,11 +1601,21 @@ public sealed partial class MainViewModel : ObservableObject
                 batchProgress,
                 cancellationToken: cts.Token), cts.Token).ConfigureAwait(false);
 
-            await CacheCopiedHashesInWatchedFoldersAsync(result).ConfigureAwait(false);
-            await ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
+            bool touchedIndexedSource = await CacheCopiedHashesAndCheckIfIndexedAsync(result).ConfigureAwait(false);
+            if (touchedIndexedSource)
+            {
+                await ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
+            }
+
+            bool destExists = Directory.Exists(destFull);
+            string? singleHighlightFile = result.Outcomes.Count == 1 && File.Exists(result.Outcomes[0].FinalFilePath)
+                ? result.Outcomes[0].FinalFilePath
+                : null;
 
             RunOnUi(() =>
             {
+                _lastCopiedHighlightFilePath = singleHighlightFile;
+                CanOpenCopyDestination = destExists;
                 IsCopyRunning = false;
                 IsCurrentCopyIndeterminate = false;
                 CurrentCopyingFileProgress = 100;
@@ -1629,9 +1636,10 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            _ = Task.Run(ScanAllSourcesAndRebuildTimelineAsync);
+            bool cancelDirExists = Directory.Exists(destFull);
             RunOnUi(() =>
             {
+                CanOpenCopyDestination = cancelDirExists;
                 IsCopyRunning = false;
                 IsCurrentCopyIndeterminate = false;
                 CopySpeedText = "Dibatalkan";
@@ -1643,8 +1651,10 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             AppDiagnosticsLogger.LogError("CopyTo", ex.Message, null, $"Dest={destFull}", ex);
+            bool errDirExists = Directory.Exists(destFull);
             RunOnUi(() =>
             {
+                CanOpenCopyDestination = errDirExists;
                 IsCopyRunning = false;
                 IsCurrentCopyIndeterminate = false;
                 CopySpeedText = "Gagal";
@@ -1655,35 +1665,48 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task CacheCopiedHashesInWatchedFoldersAsync(BatchCopyResult result)
+    private async Task<bool> CacheCopiedHashesAndCheckIfIndexedAsync(BatchCopyResult result)
     {
-        if (result.Outcomes.Count == 0) return;
+        if (result.Outcomes.Count == 0) return false;
 
         var watched = await Database.GetWatchedFoldersAsync().ConfigureAwait(false);
-        if (watched.Count == 0) return;
+        var removableRoots = Scanner.GetDetectedRemovableDrives().Select(d => d.DriveRoot).ToList();
+        bool anyInIndexedSource = false;
 
         foreach (var outcome in result.Outcomes)
         {
-            if (string.IsNullOrWhiteSpace(outcome.ComputedMd5) || !File.Exists(outcome.FinalFilePath)) continue;
+            if (!File.Exists(outcome.FinalFilePath)) continue;
+
+            if (removableRoots.Any(r => !string.IsNullOrWhiteSpace(r) &&
+                                        outcome.FinalFilePath.StartsWith(r, StringComparison.OrdinalIgnoreCase)))
+            {
+                anyInIndexedSource = true;
+            }
 
             var matchedFolder = watched.FirstOrDefault(wf =>
                 outcome.FinalFilePath.StartsWith(wf.FolderPath, StringComparison.OrdinalIgnoreCase));
 
             if (matchedFolder is not null)
             {
-                var fi = new FileInfo(outcome.FinalFilePath);
-                long lastWriteTicks = 0;
-                try { lastWriteTicks = fi.LastWriteTimeUtc.Ticks; } catch { }
-                string rel = Path.GetRelativePath(Path.GetFullPath(matchedFolder.FolderPath), fi.FullName)
-                    .Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-                await Database.UpsertCachedMd5Async(
-                    matchedFolder.FolderPath,
-                    rel,
-                    fi.Length,
-                    lastWriteTicks,
-                    outcome.ComputedMd5).ConfigureAwait(false);
+                anyInIndexedSource = true;
+                if (!string.IsNullOrWhiteSpace(outcome.ComputedMd5))
+                {
+                    var fi = new FileInfo(outcome.FinalFilePath);
+                    long lastWriteTicks = 0;
+                    try { lastWriteTicks = fi.LastWriteTimeUtc.Ticks; } catch { }
+                    string rel = Path.GetRelativePath(Path.GetFullPath(matchedFolder.FolderPath), fi.FullName)
+                        .Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+                    await Database.UpsertCachedMd5Async(
+                        matchedFolder.FolderPath,
+                        rel,
+                        fi.Length,
+                        lastWriteTicks,
+                        outcome.ComputedMd5).ConfigureAwait(false);
+                }
             }
         }
+
+        return anyInIndexedSource;
     }
 
     private static string BuildCopyResultToast(BatchCopyResult result)

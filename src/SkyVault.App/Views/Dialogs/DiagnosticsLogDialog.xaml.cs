@@ -74,24 +74,7 @@ public sealed partial class DiagnosticsLogDialog : ContentDialog
             if (!string.IsNullOrWhiteSpace(dir))
             {
                 Directory.CreateDirectory(dir);
-            }
-
-            if (File.Exists(logPath))
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = $"/select,\"{logPath}\"",
-                    UseShellExecute = true
-                });
-            }
-            else if (!string.IsNullOrWhiteSpace(dir))
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = dir,
-                    UseShellExecute = true
-                });
+                Helpers.NativeFileDialogs.OpenFolderInExplorerOffThread(dir, logPath);
             }
         }
         catch
