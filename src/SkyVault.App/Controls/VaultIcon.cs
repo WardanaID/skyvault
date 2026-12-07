@@ -47,7 +47,14 @@ public enum VaultSymbol
     LockClosed,
     Clock,
     Search,
-    Copy
+    Copy,
+    Add,
+    Remove,
+    Expand,
+    Collapse,
+    Target,
+    MapLayers,
+    World
 }
 
 /// <summary>
@@ -127,6 +134,13 @@ public sealed class VaultIcon : FontIcon
         VaultSymbol.Clock => "\uE823",
         VaultSymbol.Search => "\uE721",
         VaultSymbol.Copy => "\uE8C8",
+        VaultSymbol.Add => "\uE710",
+        VaultSymbol.Remove => "\uE738",
+        VaultSymbol.Expand => "\uE740",
+        VaultSymbol.Collapse => "\uE73F",
+        VaultSymbol.Target => "\uE81D",
+        VaultSymbol.MapLayers => "\uE81E",
+        VaultSymbol.World => "\uE909",
         _ => "\uE946"
     };
 }

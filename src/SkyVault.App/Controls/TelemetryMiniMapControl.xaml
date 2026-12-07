@@ -1,0 +1,334 @@
+<UserControl
+    x:Class="SkyVault.App.Controls.TelemetryMiniMapControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    Width="200"
+    Height="148"
+    IsTabStop="False">
+
+    <Border x:Name="RootCardBorder"
+            CornerRadius="14"
+            Background="{ThemeResource VaultHudBackdropBrush}"
+            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+            BorderThickness="1.2"
+            PointerWheelChanged="OnRootPointerWheelChanged">
+
+        <Grid x:Name="ViewportClipGrid"
+              CornerRadius="13"
+              Background="{ThemeResource VaultMapCanvasBackdropBrush}"
+              SizeChanged="OnViewportSizeChanged">
+
+            <!-- Layer 0: Offline-Ready Tactical Coordinate Grid Backdrop -->
+            <Canvas x:Name="TacticalGridCanvas" IsHitTestVisible="False" />
+
+            <!-- Layer 1: Slippy Map Tiles (Satellite / Street) -->
+            <Canvas x:Name="TileCanvas" Opacity="0.92" IsHitTestVisible="False" />
+
+            <!-- Subtle Edge Vignette -->
+            <Border IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Color="#24000000" Offset="0.0" />
+                        <GradientStop Color="#00000000" Offset="0.26" />
+                        <GradientStop Color="#00000000" Offset="0.74" />
+                        <GradientStop Color="#30000000" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Layer 2: Drone Trajectory Vector Path, Home Point & Live Heading Marker -->
+            <Canvas x:Name="VectorCanvas" IsHitTestVisible="False">
+                <!-- Dark Casing for Contrast Against Bright Sand / Clouds / Streets -->
+                <Polyline x:Name="FullPathCasingPolyline"
+                          Stroke="#CC050A14"
+                          StrokeThickness="5.0"
+                          StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+
+                <!-- Full / Upcoming Trajectory Line -->
+                <Polyline x:Name="FullPathPolyline"
+                          Stroke="#7894A3B8"
+                          StrokeThickness="2.4"
+                          StrokeDashArray="2.5,2"
+                          StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+
+                <!-- Traveled Trajectory Line (Glowing SkyVault Cyan) -->
+                <Polyline x:Name="TraveledPathCasingPolyline"
+                          Stroke="#B80369A1"
+                          StrokeThickness="5.2"
+                          StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+
+                <Polyline x:Name="TraveledPathPolyline"
+                          Stroke="#38BDF8"
+                          StrokeThickness="3.0"
+                          StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+
+                <!-- Trajectory End Point Dot -->
+                <Ellipse x:Name="EndPointDot"
+                         Width="7"
+                         Height="7"
+                         Fill="#E2E8F0"
+                         Stroke="#0F172A"
+                         StrokeThickness="1.4"
+                         Visibility="Collapsed" />
+
+                <!-- Home / Takeoff Marker ("H") -->
+                <Border x:Name="HomeMarkerBadge"
+                        Width="16"
+                        Height="16"
+                        CornerRadius="8"
+                        Background="#F59E0B"
+                        BorderBrush="#0F172A"
+                        BorderThickness="1.5"
+                        Visibility="Collapsed">
+                    <TextBlock Text="H"
+                               FontSize="9"
+                               FontWeight="Bold"
+                               Foreground="#0F172A"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="0,-1,0,0" />
+                </Border>
+
+                <!-- Live Drone Position & Heading Marker -->
+                <Grid x:Name="DroneMarkerContainer"
+                      Width="28"
+                      Height="28"
+                      Visibility="Collapsed">
+                    <Ellipse Width="26"
+                             Height="26"
+                             Fill="#2E38BDF8"
+                             Stroke="#7738BDF8"
+                             StrokeThickness="1"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center" />
+
+                    <Grid Width="18"
+                          Height="18"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <RotateTransform x:Name="DroneHeadingRotate" Angle="0" />
+                        </Grid.RenderTransform>
+                        <!-- Directional Drone / Navigation Chevron Pointing North (0 deg) -->
+                        <Path Data="M 9,1.2 L 15.8,15.8 L 9,12.4 L 2.2,15.8 Z"
+                              Fill="#10B981"
+                              Stroke="White"
+                              StrokeThickness="1.6"
+                              StrokeLineJoin="Round" />
+                    </Grid>
+                </Grid>
+            </Canvas>
+
+            <!-- Layer 3: Interactive Pointer Surface (Click to Expand/Collapse, Drag to Pan) -->
+            <Border x:Name="MapInteractionSurface"
+                    Background="Transparent"
+                    ToolTipService.ToolTip="Klik untuk memperbesar &amp; zoom peta lintasan"
+                    PointerPressed="OnSurfacePointerPressed"
+                    PointerMoved="OnSurfacePointerMoved"
+                    PointerReleased="OnSurfacePointerReleased"
+                    PointerCanceled="OnSurfacePointerCanceled"
+                    PointerCaptureLost="OnSurfacePointerCaptureLost"
+                    PointerEntered="OnSurfacePointerEntered"
+                    PointerExited="OnSurfacePointerExited" />
+
+            <!-- Layer 4A: Compact Mode Chrome (Pass-through hit test) -->
+            <Grid x:Name="CompactChromeGrid"
+                  Padding="8"
+                  IsHitTestVisible="False">
+                <Border HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Padding="6,3"
+                        CornerRadius="7"
+                        Background="{ThemeResource VaultHudBackdropBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <ic:VaultIcon Symbol="Location" FontSize="10" Foreground="{ThemeResource VaultAccentBrush}" />
+                        <TextBlock x:Name="CompactTitleText"
+                                   Text="Lintasan"
+                                   FontSize="10"
+                                   FontWeight="Bold"
+                                   Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Border HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Width="22"
+                        Height="22"
+                        CornerRadius="6"
+                        Background="{ThemeResource VaultHudBackdropBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1">
+                    <ic:VaultIcon Symbol="Expand"
+                                  FontSize="9.5"
+                                  Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                </Border>
+
+                <Border HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Padding="6,3"
+                        CornerRadius="6"
+                        Background="{ThemeResource VaultHudBackdropBrush}"
+                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Border x:Name="CompactScaleBarLine"
+                                Width="34"
+                                Height="2.5"
+                                CornerRadius="1"
+                                Background="{ThemeResource VaultAccentBrush}"
+                                VerticalAlignment="Center" />
+                        <TextBlock x:Name="CompactScaleText"
+                                   Text="50 m"
+                                   FontSize="9.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Layer 4B: Expanded Mode Chrome (Zoom +/-, Layer Switcher, Fit Path, Collapse) -->
+            <Grid x:Name="ExpandedChromeGrid"
+                  Padding="9"
+                  Visibility="Collapsed">
+
+                <!-- Top-Left Layer Switcher -->
+                <Button x:Name="LayerToggleBtn"
+                        IsTabStop="False"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Padding="8,4"
+                        CornerRadius="8"
+                        Background="{ThemeResource VaultHudBackdropBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1"
+                        ToolTipService.ToolTip="Ganti Tampilan Peta (Satelit / Peta Jalan)"
+                        Click="OnLayerToggleClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <ic:VaultIcon Symbol="MapLayers" FontSize="11" Foreground="{ThemeResource VaultAccentBrush}" />
+                        <TextBlock x:Name="LayerModeText"
+                                   Text="Satelit"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                    </StackPanel>
+                </Button>
+
+                <!-- Top-Right Fit Trajectory + Shrink Buttons -->
+                <StackPanel HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Orientation="Horizontal"
+                            Spacing="5">
+                    <Button x:Name="ResetViewBtn"
+                            IsTabStop="False"
+                            Width="27"
+                            Height="27"
+                            Padding="0"
+                            CornerRadius="7"
+                            Background="{ThemeResource VaultHudBackdropBrush}"
+                            BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                            BorderThickness="1"
+                            ToolTipService.ToolTip="Pusatkan &amp; paskan seluruh lintasan"
+                            Click="OnResetFitClicked">
+                        <ic:VaultIcon Symbol="Target" FontSize="11.5" Foreground="{ThemeResource VaultAccentBrush}" />
+                    </Button>
+
+                    <Button x:Name="CollapseMapBtn"
+                            IsTabStop="False"
+                            Width="27"
+                            Height="27"
+                            Padding="0"
+                            CornerRadius="7"
+                            Background="{ThemeResource VaultHudBackdropBrush}"
+                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                            BorderThickness="1"
+                            ToolTipService.ToolTip="Perkecil jendela peta"
+                            Click="OnCollapseClicked">
+                        <ic:VaultIcon Symbol="Collapse" FontSize="11" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                    </Button>
+                </StackPanel>
+
+                <!-- Bottom-Left Scale Bar & Path Info (Pass-through hit test) -->
+                <Border HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Padding="8,4"
+                        CornerRadius="8"
+                        Background="{ThemeResource VaultHudBackdropBrush}"
+                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <Border x:Name="ExpandedScaleBarLine"
+                                Width="42"
+                                Height="2.5"
+                                CornerRadius="1"
+                                Background="{ThemeResource VaultAccentBrush}"
+                                VerticalAlignment="Center" />
+                        <TextBlock x:Name="ExpandedScaleText"
+                                   Text="50 m"
+                                   FontSize="10.5"
+                                   FontWeight="Bold"
+                                   Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="•"
+                                   FontSize="10"
+                                   Foreground="{ThemeResource VaultMutedTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock x:Name="ExpandedPathSummaryText"
+                                   Text="Rute 0 m"
+                                   FontSize="10.5"
+                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Bottom-Right Zoom +/- Controls -->
+                <StackPanel HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Spacing="5">
+                    <Button x:Name="ZoomInBtn"
+                            IsTabStop="False"
+                            Width="30"
+                            Height="30"
+                            Padding="0"
+                            CornerRadius="8"
+                            Background="{ThemeResource VaultHudBackdropBrush}"
+                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                            BorderThickness="1"
+                            ToolTipService.ToolTip="Perbesar Zoom (+)"
+                            Click="OnZoomInClicked">
+                        <ic:VaultIcon Symbol="Add" FontSize="12" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                    </Button>
+
+                    <Button x:Name="ZoomOutBtn"
+                            IsTabStop="False"
+                            Width="30"
+                            Height="30"
+                            Padding="0"
+                            CornerRadius="8"
+                            Background="{ThemeResource VaultHudBackdropBrush}"
+                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                            BorderThickness="1"
+                            ToolTipService.ToolTip="Perkecil Zoom (-)"
+                            Click="OnZoomOutClicked">
+                        <ic:VaultIcon Symbol="Remove" FontSize="12" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>
