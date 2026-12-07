@@ -326,7 +326,7 @@
                                 </StackPanel>
                             </Grid>
 
-                            <Border Padding="12,10" CornerRadius="9" Background="#401E293B" BorderBrush="#2638BDF8" BorderThickness="1">
+                            <Border Padding="12,10" CornerRadius="9" Background="{ThemeResource VaultHudSubCardBrush}" BorderBrush="#2638BDF8" BorderThickness="1">
                                 <StackPanel Spacing="6">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -441,7 +441,7 @@
                             </Grid>
 
                             <!-- Active File Live Telemetry Box -->
-                            <Border Padding="12,10" CornerRadius="9" Background="#401E293B" BorderBrush="#2638BDF8" BorderThickness="1">
+                            <Border Padding="12,10" CornerRadius="9" Background="{ThemeResource VaultHudSubCardBrush}" BorderBrush="#2638BDF8" BorderThickness="1">
                                 <StackPanel Spacing="6">
                                     <Grid>
                                         <Grid.ColumnDefinitions>

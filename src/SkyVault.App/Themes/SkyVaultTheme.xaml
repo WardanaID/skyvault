@@ -21,6 +21,12 @@
             <SolidColorBrush x:Key="VaultDangerBrush" Color="#EF4444" />
             <SolidColorBrush x:Key="VaultHudBackdropBrush" Color="#E8090D16" />
             <SolidColorBrush x:Key="VaultToastBackdropBrush" Color="#F60B1220" />
+            <SolidColorBrush x:Key="VaultHudSubCardBrush" Color="#401E293B" />
+            <SolidColorBrush x:Key="VaultViewerBackdropBrush" Color="#F4070B12" />
+            <SolidColorBrush x:Key="VaultViewerTopBarBrush" Color="#55050912" />
+            <SolidColorBrush x:Key="VaultViewerDrawerBrush" Color="#CC0F172A" />
+            <SolidColorBrush x:Key="VaultViewerNavButtonBrush" Color="#BB0F172A" />
+            <SolidColorBrush x:Key="VaultMapCanvasBackdropBrush" Color="#09111F" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
@@ -40,6 +46,12 @@
             <SolidColorBrush x:Key="VaultDangerBrush" Color="#DC2626" />
             <SolidColorBrush x:Key="VaultHudBackdropBrush" Color="#F2F8FAFC" />
             <SolidColorBrush x:Key="VaultToastBackdropBrush" Color="#F8FFFFFF" />
+            <SolidColorBrush x:Key="VaultHudSubCardBrush" Color="#EEF1F5F9" />
+            <SolidColorBrush x:Key="VaultViewerBackdropBrush" Color="#F7F1F5F9" />
+            <SolidColorBrush x:Key="VaultViewerTopBarBrush" Color="#E6FFFFFF" />
+            <SolidColorBrush x:Key="VaultViewerDrawerBrush" Color="#F0FFFFFF" />
+            <SolidColorBrush x:Key="VaultViewerNavButtonBrush" Color="#EBFFFFFF" />
+            <SolidColorBrush x:Key="VaultMapCanvasBackdropBrush" Color="#E2E8F0" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
