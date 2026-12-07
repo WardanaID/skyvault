@@ -36,22 +36,6 @@ Mengelola rekaman video drone beresolusi tinggi (2.7K / 4K / 5.1K) sering kali m
 
 ![Manajer File Google Drive](docs/screenshots/06-drive-explorer.png)
 
-<details>
-<summary><strong>📸 Panduan Mengganti Placeholder Tangkapan Layar (Klik untuk membuka)</strong></summary>
-
-Seluruh gambar di atas saat ini menggunakan kartu *placeholder* siap pakai di dalam folder `docs/screenshots/`. Untuk menggantinya dengan tangkapan layar asli **tanpa perlu mengubah isi `README.md`**, cukup timpa (*overwrite*) keenam berkas berikut menggunakan nama file yang sama persis (disarankan resolusi **`1600 × 960 px`** atau **`1920 × 1080 px`** format `.png`):
-
-| File Placeholder | Halaman / Tampilan yang Perlu Difoto |
-| :--- | :--- |
-| `docs/screenshots/01-timeline-gallery.png` | Halaman **Linimasa** saat kartu SD atau folder *footage* aktif (perlihatkan *Banner Kartu SD*, grup tanggal & lokasi GPS, badge resolusi/status pada kartu video, dan *Floating Upload Widget* di kanan bawah). |
-| `docs/screenshots/02-media-viewer-hud.png` | Tampilan **Pemutar Media** saat memutar video ber-telemetri `.SRT` dengan tombol **HUD Telemetri** aktif serta panel kanan **Detail & Verifikasi Integritas** terbuka. |
-| `docs/screenshots/03-sources-free-space.png` | Halaman **Sumber & Kartu SD** (memperlihatkan kartu memori terdeteksi, *Buffer Staging PC*, dan folder pantauan) atau dialog **Kosongkan Ruang Kartu Memori**. |
-| `docs/screenshots/04-sync-queue.png` | Halaman **Antrean Sinkronisasi** yang menampilkan kecepatan upload *real-time*, estimasi selesai (ETA), pembatas *bandwidth*, dan daftar klip antrean. |
-| `docs/screenshots/05-multi-vault-accounts.png` | Halaman **Akun Google Drive** yang memperlihatkan akun terhubung, indikator kuota penyimpanan, serta badge *Target Upload Aktif* *(samarkan alamat email pribadi bila repositori bersifat publik)*. |
-| `docs/screenshots/06-drive-explorer.png` | Halaman **Manajer File Drive** saat membuka folder *footage* drone di Google Drive lengkap dengan bilah aksi dan kolom MD5. |
-
-</details>
-
 ---
 
 ## Fitur Unggulan
@@ -171,11 +155,3 @@ dotnet publish src/SkyVault.App/SkyVault.App.csproj -c Release -r win-x64 -p:Pla
 ```
 
 ---
-
-## CI/CD Otomatis (GitHub Actions)
-
-Workflow pada `.github/workflows/ci-release.yml` berjalan otomatis pada setiap *push* ke `main`, *pull request*, maupun pemicu manual (*workflow dispatch*) untuk:
-1. Mem-build solusi dan menjalankan seluruh pengujian unit `SkyVault.Tests`.
-2. Mengunduh *binary* resmi `rclone` Windows x64 terbaru dan mem-*publish* aplikasi WinUI 3 secara *self-contained*.
-3. Membangun paket installer **`SkyVault-Setup-win-x64.exe`**, arsip **`SkyVault-win-x64-portable.zip`**, serta berkas checksum **`SHA256SUMS.txt`**.
-4. Menerbitkan *GitHub Release* publik secara otomatis setiap kali *tag* versi di-*push* (contoh: `git tag v1.0.2 && git push origin v1.0.2`).
