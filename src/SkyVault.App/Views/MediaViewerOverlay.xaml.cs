@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SkyVault.App.Converters;
 using SkyVault.App.Helpers;
@@ -9,6 +11,7 @@ using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Models;
 using SkyVault.Core.Services;
+using Windows.Foundation;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.System;
@@ -20,9 +23,27 @@ public sealed partial class MediaViewerOverlay : UserControl
     private UnifiedFootageItem? _currentItem;
     private List<UnifiedFootageItem> _playlist = [];
     private int _currentIndex = -1;
+    private const double BaseTelemetryBottomMargin = 18.0;
+    private const double DefaultTransportBarClearance = 132.0;
+    private const double TransportBarTopGap = 14.0;
+
+    private readonly bool _isComponentInitialized;
     private MainViewModel? _viewModel;
     private List<TelemetryFrame> _srtFrames = [];
+    private DroneTrajectorySummary _currentTrajectory = DroneTrajectorySummary.Empty;
     private readonly DispatcherTimer _hudSyncTimer;
+    private long _lastPositionSyncTick;
+
+    // MediaTransportControls visibility & dynamic clearance tracking
+    private FrameworkElement? _hookedTransportRoot;
+    private VisualStateGroup? _transportVisibilityGroup;
+    private FrameworkElement? _transportVisibilityBorder;
+    private FrameworkElement? _transportControlPanelGrid;
+    private long _opacityCallbackToken;
+    private long _visibilityCallbackToken;
+    private bool? _transportVisibleByState;
+    private bool _isTransportStateTransitioning;
+    private float _currentTelemetryOffsetY;
     private CancellationTokenSource? _loadCts;
     private GoogleDriveSeekableStream? _activeCloudStream;
     private CloudVirtualKeyframeStream? _activeKeyframeStream;
@@ -39,8 +60,17 @@ public sealed partial class MediaViewerOverlay : UserControl
     public MediaViewerOverlay()
     {
         InitializeComponent();
-        _hudSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _isComponentInitialized = true;
+
+        var slideDuration = TimeSpan.FromMilliseconds(220);
+        TelemetryHudPanel.TranslationTransition = new Vector3Transition { Duration = slideDuration };
+        TelemetryMiniMap.TranslationTransition = new Vector3Transition { Duration = slideDuration };
+        PrevMediaBtn.TranslationTransition = new Vector3Transition { Duration = slideDuration };
+
+        _hudSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _hudSyncTimer.Tick += OnHudSyncTick;
+        TelemetryMiniMap.ExpandedStateChanged += OnTelemetryMiniMapExpandedChanged;
+        Unloaded += OnOverlayUnloaded;
     }
 
     public async Task OpenItemAsync(UnifiedFootageItem item, MainViewModel viewModel)
@@ -55,6 +85,7 @@ public sealed partial class MediaViewerOverlay : UserControl
             _currentIndex = 0;
         }
 
+        TelemetryMiniMap.CollapseImmediate();
         PrepareImmediatePreviewPoster(item);
         Visibility = Visibility.Visible;
         Focus(FocusState.Programmatic);
@@ -70,6 +101,7 @@ public sealed partial class MediaViewerOverlay : UserControl
         VideoPlayer.Visibility = Visibility.Collapsed;
         StillPreviewImage.Visibility = Visibility.Visible;
         CloudOnlyNotice.Visibility = Visibility.Collapsed;
+        UpdateTelemetryVerticalOffset(forceImmediate: true);
 
         string? posterPath = !item.IsVideo && !string.IsNullOrWhiteSpace(item.LocalFilePath) && File.Exists(item.LocalFilePath)
             ? item.LocalFilePath
@@ -126,6 +158,8 @@ public sealed partial class MediaViewerOverlay : UserControl
         ConfigureQualitySelectorUi(item, hasProxyOnDisk, originalVideoPath, isCloudStreamVideo);
 
         _srtFrames = [];
+        _currentTrajectory = DroneTrajectorySummary.Empty;
+        TelemetryMiniMap.ClearTrajectory();
         UpdateHudVisibility();
 
         _ = LoadSrtTelemetryInBackgroundAsync(item, ct);
@@ -204,6 +238,15 @@ public sealed partial class MediaViewerOverlay : UserControl
                 ? item.LocalSrtPath
                 : null;
 
+            if (srtPath is null && !string.IsNullOrWhiteSpace(item.StagingFilePath))
+            {
+                string stagedSrt = Path.ChangeExtension(item.StagingFilePath, ".SRT");
+                if (File.Exists(stagedSrt))
+                {
+                    srtPath = stagedSrt;
+                }
+            }
+
             if (srtPath is null && item.CloudHasCompanionSrt && !string.IsNullOrWhiteSpace(item.CloudFileId))
             {
                 var acc = ResolveCloudAccount(item);
@@ -219,17 +262,36 @@ public sealed partial class MediaViewerOverlay : UserControl
 
             if (!string.IsNullOrWhiteSpace(srtPath) && File.Exists(srtPath) && !ct.IsCancellationRequested)
             {
-                var parsed = await Task.Run(() => _viewModel.SrtParser.ParseFileAsync(srtPath, ct), ct).ConfigureAwait(false);
+                var (parsed, trajectory) = await Task.Run(async () =>
+                {
+                    var frames = await _viewModel.SrtParser.ParseFileAsync(srtPath, ct).ConfigureAwait(false);
+                    var builtTrajectory = TelemetryTrajectoryBuilder.Build(frames);
+                    return (frames, builtTrajectory);
+                }, ct).ConfigureAwait(false);
+
                 if (!ct.IsCancellationRequested && _currentItem?.UniqueKey == item.UniqueKey)
                 {
                     DispatcherQueue.TryEnqueue(() =>
                     {
                         if (_currentItem?.UniqueKey != item.UniqueKey) return;
                         _srtFrames = parsed;
+                        _currentTrajectory = trajectory;
+
+                        TimeSpan initialPos = VideoPlayer.MediaPlayer?.PlaybackSession?.Position ?? TimeSpan.Zero;
+                        if (_currentTrajectory.HasValidCoordinates)
+                        {
+                            TelemetryMiniMap.SetTrajectory(_currentTrajectory, initialPos);
+                        }
+                        else
+                        {
+                            TelemetryMiniMap.ClearTrajectory();
+                        }
+
                         UpdateHudVisibility();
                         if (_srtFrames.Count > 0)
                         {
-                            ApplyTelemetryFrameToHud(_srtFrames[0]);
+                            var initialFrame = SrtTelemetryParser.FindFrameAt(_srtFrames, initialPos) ?? _srtFrames[0];
+                            ApplyTelemetryFrameToHud(initialFrame);
                             if (VideoPlayer.Visibility == Visibility.Visible)
                             {
                                 _hudSyncTimer.Start();
@@ -308,6 +370,8 @@ public sealed partial class MediaViewerOverlay : UserControl
         {
             CloudOnlyNotice.Visibility = Visibility.Collapsed;
             VideoPlayer.Visibility = Visibility.Visible;
+            _transportVisibleByState = true;
+            UpdateTelemetryVerticalOffset(forceImmediate: true);
 
             EnsureMediaFailedHook();
             string ext = Path.GetExtension(chosenLocalPath);
@@ -359,6 +423,8 @@ public sealed partial class MediaViewerOverlay : UserControl
 
         VideoPlayer.Visibility = Visibility.Visible;
         CloudOnlyNotice.Visibility = Visibility.Visible;
+        _transportVisibleByState = true;
+        UpdateTelemetryVerticalOffset(forceImmediate: true);
         EnsureMediaFailedHook();
 
         try
@@ -599,6 +665,20 @@ public sealed partial class MediaViewerOverlay : UserControl
         VideoPlayer.MediaPlayer.MediaFailed += OnMediaPlayerFailed;
         VideoPlayer.MediaPlayer.MediaOpened -= OnMediaPlayerOpened;
         VideoPlayer.MediaPlayer.MediaOpened += OnMediaPlayerOpened;
+        VideoPlayer.MediaPlayer.PlaybackSession.PositionChanged -= OnPlaybackPositionChanged;
+        VideoPlayer.MediaPlayer.PlaybackSession.PositionChanged += OnPlaybackPositionChanged;
+    }
+
+    private void OnPlaybackPositionChanged(MediaPlaybackSession sender, object args)
+    {
+        if (_srtFrames.Count == 0 && !_currentTrajectory.HasValidCoordinates) return;
+
+        long now = Environment.TickCount64;
+        if (now - Volatile.Read(ref _lastPositionSyncTick) < 40) return;
+        Volatile.Write(ref _lastPositionSyncTick, now);
+
+        TimeSpan pos = sender.Position;
+        DispatcherQueue.TryEnqueue(() => SyncTelemetryToPosition(pos));
     }
 
     private void OnMediaPlayerOpened(MediaPlayer sender, object args)
@@ -617,6 +697,9 @@ public sealed partial class MediaViewerOverlay : UserControl
 
         DispatcherQueue.TryEnqueue(async () =>
         {
+            EnsureTransportControlsHooked();
+            UpdateTelemetryVerticalOffset();
+
             if (keepBriefly)
             {
                 await Task.Delay(2400);
@@ -721,13 +804,28 @@ public sealed partial class MediaViewerOverlay : UserControl
 
     private void OnHudSyncTick(object? sender, object e)
     {
-        if (_srtFrames.Count == 0 || VideoPlayer.MediaPlayer?.PlaybackSession is null) return;
+        EnsureTransportControlsHooked();
+        UpdateTelemetryVerticalOffset();
 
-        var pos = VideoPlayer.MediaPlayer.PlaybackSession.Position;
-        var frame = SrtTelemetryParser.FindFrameAt(_srtFrames, pos);
-        if (frame is null) return;
+        if (VideoPlayer.MediaPlayer?.PlaybackSession is null) return;
+        SyncTelemetryToPosition(VideoPlayer.MediaPlayer.PlaybackSession.Position);
+    }
 
-        ApplyTelemetryFrameToHud(frame);
+    private void SyncTelemetryToPosition(TimeSpan pos)
+    {
+        if (_srtFrames.Count > 0)
+        {
+            var frame = SrtTelemetryParser.FindFrameAt(_srtFrames, pos);
+            if (frame is not null)
+            {
+                ApplyTelemetryFrameToHud(frame);
+            }
+        }
+
+        if (_currentTrajectory.HasValidCoordinates && TelemetryMiniMap.Visibility == Visibility.Visible)
+        {
+            TelemetryMiniMap.UpdatePlaybackPosition(pos);
+        }
     }
 
     private void ApplyTelemetryFrameToHud(TelemetryFrame frame)
@@ -791,10 +889,361 @@ public sealed partial class MediaViewerOverlay : UserControl
 
     private void UpdateHudVisibility()
     {
-        if (TelemetryHudPanel is null) return;
-        TelemetryHudPanel.Visibility = (HudToggleBtn?.IsChecked == true && _srtFrames.Count > 0)
+        if (!_isComponentInitialized || TelemetryHudPanel is null || TelemetryMiniMap is null) return;
+
+        bool hudEnabled = HudToggleBtn?.IsChecked == true;
+        TelemetryHudPanel.Visibility = (hudEnabled && _srtFrames.Count > 0)
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        bool shouldShowMap = hudEnabled && _currentTrajectory.HasValidCoordinates;
+        TelemetryMiniMap.Visibility = shouldShowMap
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        if (shouldShowMap)
+        {
+            var pos = VideoPlayer?.MediaPlayer?.PlaybackSession?.Position ?? TimeSpan.Zero;
+            TelemetryMiniMap.UpdatePlaybackPosition(pos);
+        }
+
+        EnsureTransportControlsHooked();
+        UpdateTelemetryVerticalOffset();
+    }
+
+    private void OnMediaStageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_isComponentInitialized) return;
+        EnsureTransportControlsHooked();
+        UpdateTelemetryVerticalOffset();
+    }
+
+    private void OnTelemetryMiniMapExpandedChanged(object? sender, bool isExpanded)
+    {
+        if (!_isComponentInitialized) return;
+        UpdatePrevButtonClearance();
+    }
+
+    private void EnsureTransportControlsHooked()
+    {
+        if (!_isComponentInitialized ||
+            VideoPlayer is null ||
+            VideoPlayer.Visibility != Visibility.Visible ||
+            VideoPlayer.TransportControls is not { } tc)
+        {
+            return;
+        }
+
+        if (VisualTreeHelper.GetChildrenCount(tc) == 0)
+        {
+            return;
+        }
+
+        if (VisualTreeHelper.GetChild(tc, 0) is not FrameworkElement tcRoot)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(_hookedTransportRoot, tcRoot))
+        {
+            return;
+        }
+
+        UnhookTransportControls();
+        _hookedTransportRoot = tcRoot;
+
+        _transportVisibilityGroup = FindVisualStateGroupRecursive(tcRoot, "ControlPanelVisibilityStates");
+        if (_transportVisibilityGroup is not null)
+        {
+            _transportVisibilityGroup.CurrentStateChanging += OnTransportVisibilityStateChanging;
+            _transportVisibilityGroup.CurrentStateChanged += OnTransportVisibilityStateChanged;
+
+            string? curName = _transportVisibilityGroup.CurrentState?.Name;
+            if (!string.IsNullOrEmpty(curName))
+            {
+                _transportVisibleByState = !string.Equals(curName, "ControlPanelFadeOut", StringComparison.Ordinal);
+            }
+        }
+
+        _transportVisibilityBorder = FindDescendantByName(tcRoot, "ControlPanel_ControlPanelVisibilityStates_Border");
+        _transportControlPanelGrid = FindDescendantByName(tcRoot, "ControlPanelGrid") ?? _transportVisibilityBorder;
+
+        if (_transportVisibilityBorder is not null)
+        {
+            _opacityCallbackToken = _transportVisibilityBorder.RegisterPropertyChangedCallback(
+                UIElement.OpacityProperty,
+                OnTransportBorderPropertyChanged);
+            _visibilityCallbackToken = _transportVisibilityBorder.RegisterPropertyChangedCallback(
+                UIElement.VisibilityProperty,
+                OnTransportBorderPropertyChanged);
+        }
+
+        if (_transportControlPanelGrid is not null)
+        {
+            _transportControlPanelGrid.SizeChanged += OnTransportControlPanelSizeChanged;
+        }
+    }
+
+    private void UnhookTransportControls()
+    {
+        if (_transportVisibilityGroup is not null)
+        {
+            _transportVisibilityGroup.CurrentStateChanging -= OnTransportVisibilityStateChanging;
+            _transportVisibilityGroup.CurrentStateChanged -= OnTransportVisibilityStateChanged;
+            _transportVisibilityGroup = null;
+        }
+
+        if (_transportVisibilityBorder is not null)
+        {
+            if (_opacityCallbackToken != 0)
+            {
+                _transportVisibilityBorder.UnregisterPropertyChangedCallback(UIElement.OpacityProperty, _opacityCallbackToken);
+                _opacityCallbackToken = 0;
+            }
+            if (_visibilityCallbackToken != 0)
+            {
+                _transportVisibilityBorder.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _visibilityCallbackToken);
+                _visibilityCallbackToken = 0;
+            }
+            _transportVisibilityBorder = null;
+        }
+
+        if (_transportControlPanelGrid is not null)
+        {
+            _transportControlPanelGrid.SizeChanged -= OnTransportControlPanelSizeChanged;
+            _transportControlPanelGrid = null;
+        }
+
+        _hookedTransportRoot = null;
+    }
+
+    private void OnTransportVisibilityStateChanging(object sender, VisualStateChangedEventArgs e)
+    {
+        string? nextState = e.NewState?.Name;
+        if (!string.IsNullOrEmpty(nextState))
+        {
+            _isTransportStateTransitioning = true;
+            _transportVisibleByState = !string.Equals(nextState, "ControlPanelFadeOut", StringComparison.Ordinal);
+            UpdateTelemetryVerticalOffset();
+        }
+    }
+
+    private void OnTransportVisibilityStateChanged(object sender, VisualStateChangedEventArgs e)
+    {
+        _isTransportStateTransitioning = false;
+        string? curState = e.NewState?.Name ?? _transportVisibilityGroup?.CurrentState?.Name;
+        if (!string.IsNullOrEmpty(curState))
+        {
+            _transportVisibleByState = !string.Equals(curState, "ControlPanelFadeOut", StringComparison.Ordinal);
+        }
+        UpdateTelemetryVerticalOffset();
+    }
+
+    private void OnTransportBorderPropertyChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        UpdateTelemetryVerticalOffset();
+    }
+
+    private void OnTransportControlPanelSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateTelemetryVerticalOffset();
+    }
+
+    private bool IsMediaTransportBarCurrentlyVisible()
+    {
+        if (!_isComponentInitialized ||
+            VideoPlayer is null ||
+            VideoPlayer.Visibility != Visibility.Visible ||
+            !VideoPlayer.AreTransportControlsEnabled)
+        {
+            return false;
+        }
+
+        if (_isTransportStateTransitioning && _transportVisibleByState.HasValue)
+        {
+            return _transportVisibleByState.Value;
+        }
+
+        if (_transportVisibilityGroup?.CurrentState?.Name is { Length: > 0 } stateName)
+        {
+            return !string.Equals(stateName, "ControlPanelFadeOut", StringComparison.Ordinal);
+        }
+
+        if (_transportVisibleByState.HasValue)
+        {
+            // Also cross-check border opacity if template already faded out before group hook
+            if (_transportVisibilityBorder is not null &&
+                (_transportVisibilityBorder.Visibility != Visibility.Visible || _transportVisibilityBorder.Opacity < 0.05))
+            {
+                return false;
+            }
+            return _transportVisibleByState.Value;
+        }
+
+        if (_transportVisibilityBorder is not null)
+        {
+            return _transportVisibilityBorder.Visibility == Visibility.Visible &&
+                   _transportVisibilityBorder.Opacity >= 0.05;
+        }
+
+        return true;
+    }
+
+    private double MeasureTransportBarOccupiedBottomHeight()
+    {
+        if (MediaStageContainer is null) return DefaultTransportBarClearance;
+        double stageH = MediaStageContainer.ActualHeight;
+        if (_transportControlPanelGrid is not null && _transportControlPanelGrid.ActualHeight > 20.0 && stageH > 80.0)
+        {
+            try
+            {
+                Point topPt = _transportControlPanelGrid
+                    .TransformToVisual(MediaStageContainer)
+                    .TransformPoint(new Point(0, 0));
+                double occupiedFromBottom = stageH - topPt.Y;
+                if (occupiedFromBottom >= _transportControlPanelGrid.ActualHeight && occupiedFromBottom <= 260.0)
+                {
+                    return occupiedFromBottom;
+                }
+            }
+            catch
+            {
+            }
+
+            return _transportControlPanelGrid.ActualHeight + 20.0;
+        }
+
+        return DefaultTransportBarClearance;
+    }
+
+    private void UpdateTelemetryVerticalOffset(bool forceImmediate = false)
+    {
+        if (!_isComponentInitialized || TelemetryHudPanel is null || TelemetryMiniMap is null) return;
+
+        bool controlsVisible = IsMediaTransportBarCurrentlyVisible();
+        float targetOffsetY = 0f;
+
+        if (controlsVisible)
+        {
+            double occupiedBottom = MeasureTransportBarOccupiedBottomHeight();
+            double desiredBottomDistance = occupiedBottom + TransportBarTopGap;
+            double upwardShift = Math.Max(0.0, desiredBottomDistance - BaseTelemetryBottomMargin);
+            targetOffsetY = -(float)Math.Round(upwardShift);
+        }
+
+        if (!forceImmediate && Math.Abs(targetOffsetY - _currentTelemetryOffsetY) < 0.5f)
+        {
+            UpdatePrevButtonClearance();
+            return;
+        }
+
+        _currentTelemetryOffsetY = targetOffsetY;
+        var vec = new Vector3(0f, targetOffsetY, 0f);
+
+        if (forceImmediate)
+        {
+            var savedHudTrans = TelemetryHudPanel.TranslationTransition;
+            var savedMapTrans = TelemetryMiniMap.TranslationTransition;
+            TelemetryHudPanel.TranslationTransition = null;
+            TelemetryMiniMap.TranslationTransition = null;
+
+            TelemetryHudPanel.Translation = vec;
+            TelemetryMiniMap.Translation = vec;
+
+            TelemetryHudPanel.TranslationTransition = savedHudTrans;
+            TelemetryMiniMap.TranslationTransition = savedMapTrans;
+        }
+        else
+        {
+            TelemetryHudPanel.Translation = vec;
+            TelemetryMiniMap.Translation = vec;
+        }
+
+        UpdatePrevButtonClearance();
+    }
+
+    private void UpdatePrevButtonClearance()
+    {
+        if (!_isComponentInitialized || PrevMediaBtn is null || TelemetryMiniMap is null || MediaStageContainer is null) return;
+
+        if (TelemetryMiniMap.Visibility != Visibility.Visible || !TelemetryMiniMap.IsExpanded)
+        {
+            if (PrevMediaBtn.Translation.Y != 0f)
+            {
+                PrevMediaBtn.Translation = Vector3.Zero;
+            }
+            return;
+        }
+
+        double stageH = MediaStageContainer.ActualHeight;
+        if (stageH <= 100.0) return;
+
+        double outerH = stageH + 36.0; // MediaStageContainer Margin="18"
+        double mapHeight = TelemetryMiniMap.ActualHeight > 180.0 ? TelemetryMiniMap.ActualHeight : 248.0;
+        double mapTopFromOuterBottom = 18.0 + BaseTelemetryBottomMargin + (-_currentTelemetryOffsetY) + mapHeight;
+        double mapTopY = outerH - mapTopFromOuterBottom;
+        double prevBtnBottomY = (outerH * 0.5) + 23.0;
+
+        if (prevBtnBottomY > (mapTopY - 10.0))
+        {
+            float shiftUp = (float)Math.Round((mapTopY - 10.0) - prevBtnBottomY);
+            PrevMediaBtn.Translation = new Vector3(0f, Math.Max(-180f, shiftUp), 0f);
+        }
+        else if (PrevMediaBtn.Translation.Y != 0f)
+        {
+            PrevMediaBtn.Translation = Vector3.Zero;
+        }
+    }
+
+    private static VisualStateGroup? FindVisualStateGroupRecursive(DependencyObject root, string groupName)
+    {
+        if (root is FrameworkElement fe)
+        {
+            var groups = VisualStateManager.GetVisualStateGroups(fe);
+            if (groups is not null)
+            {
+                foreach (var g in groups)
+                {
+                    if (string.Equals(g.Name, groupName, StringComparison.Ordinal))
+                    {
+                        return g;
+                    }
+                }
+            }
+        }
+
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            var found = FindVisualStateGroupRecursive(child, groupName);
+            if (found is not null) return found;
+        }
+
+        return null;
+    }
+
+    private static FrameworkElement? FindDescendantByName(DependencyObject root, string targetName)
+    {
+        if (root is FrameworkElement fe && string.Equals(fe.Name, targetName, StringComparison.Ordinal))
+        {
+            return fe;
+        }
+
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            var found = FindDescendantByName(child, targetName);
+            if (found is not null) return found;
+        }
+
+        return null;
+    }
+
+    private void OnOverlayUnloaded(object sender, RoutedEventArgs e)
+    {
+        UnhookTransportControls();
     }
 
     private void OnOpenInDriveClicked(object sender, RoutedEventArgs e)
@@ -817,6 +1266,7 @@ public sealed partial class MediaViewerOverlay : UserControl
 
         _loadCts?.Cancel();
         StopMediaPlayback();
+        TelemetryMiniMap.ClearTrajectory();
         VideoPlayer.Visibility = Visibility.Collapsed;
         StillPreviewImage.Visibility = Visibility.Visible;
 

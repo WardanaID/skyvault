@@ -6,14 +6,18 @@
     IsTabStop="True"
     KeyDown="OnOverlayKeyDown">
 
-    <Grid x:Name="OverlayRootGrid" Background="#F4070B12">
+    <Grid x:Name="OverlayRootGrid" Background="{ThemeResource VaultViewerBackdropBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="56" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Viewer Top Bar -->
-        <Grid Grid.Row="0" Padding="18,0" BorderBrush="{ThemeResource VaultCardBorderBrush}" BorderThickness="0,0,0,1">
+        <Grid Grid.Row="0"
+              Padding="18,0"
+              Background="{ThemeResource VaultViewerTopBarBrush}"
+              BorderBrush="{ThemeResource VaultCardBorderBrush}"
+              BorderThickness="0,0,0,1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -31,9 +35,15 @@
                 <TextBlock x:Name="TitleFileNameText"
                            FontSize="15"
                            FontWeight="Bold"
+                           Foreground="{ThemeResource VaultPrimaryTextBrush}"
                            VerticalAlignment="Center" />
 
-                <Border Padding="9,3" CornerRadius="10" Background="{ThemeResource VaultElevatedCardBrush}" VerticalAlignment="Center">
+                <Border Padding="9,3"
+                        CornerRadius="10"
+                        Background="{ThemeResource VaultElevatedCardBrush}"
+                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
                     <TextBlock x:Name="PositionCounterText" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                 </Border>
 
@@ -88,7 +98,7 @@
 
             <!-- Media Stage + Left/Right Navigation Arrows -->
             <Grid Grid.Column="0">
-                <Grid x:Name="MediaStageContainer" Margin="18">
+                <Grid x:Name="MediaStageContainer" Margin="18" SizeChanged="OnMediaStageSizeChanged">
                     <!-- Instant Preview Image (Displayed immediately during open/close transition & for Photos) -->
                     <Image x:Name="StillPreviewImage"
                            Stretch="Uniform" />
@@ -107,14 +117,15 @@
                             Margin="0,14,0,0"
                             Padding="14,8"
                             CornerRadius="18"
-                            Background="#CC0F172A"
-                            BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                            Background="{ThemeResource VaultHudBackdropBrush}"
+                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
                             BorderThickness="1"
                             Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <ic:VaultIcon Symbol="Cloud" FontSize="14" Foreground="{ThemeResource VaultAccentBrush}" />
                             <TextBlock x:Name="CloudOnlyNoticeText"
                                        Text="Menghubungkan stream langsung dari Google Drive..."
+                                       Foreground="{ThemeResource VaultPrimaryTextBrush}"
                                        FontSize="12" />
                         </StackPanel>
                     </Border>
@@ -123,30 +134,31 @@
                     <Border x:Name="TelemetryHudPanel"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Bottom"
-                            Margin="0,0,0,68"
+                            Margin="0,0,0,18"
                             Padding="20,12"
                             CornerRadius="14"
                             Background="{ThemeResource VaultHudBackdropBrush}"
-                            BorderBrush="#5538BDF8"
+                            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
                             BorderThickness="1"
+                            Canvas.ZIndex="22"
                             Visibility="Collapsed">
                         <StackPanel Spacing="6">
                             <StackPanel Orientation="Horizontal" Spacing="20" HorizontalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
-                                    <TextBlock x:Name="HudAltText" Text="ALT (H): -- m" FontSize="13" FontWeight="Bold" />
+                                    <TextBlock x:Name="HudAltText" Text="ALT (H): -- m" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="Location" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
-                                    <TextBlock x:Name="HudDistText" Text="DIST (D): -- m" FontSize="13" FontWeight="Bold" />
+                                    <TextBlock x:Name="HudDistText" Text="DIST (D): -- m" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="TopSpeed" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
-                                    <TextBlock x:Name="HudSpeedText" Text="SPD (DS): -- m/s" FontSize="13" FontWeight="Bold" />
+                                    <TextBlock x:Name="HudSpeedText" Text="SPD (DS): -- m/s" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="ArrowUp" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
-                                    <TextBlock x:Name="HudVertSpeedText" Text="V-SPD (HS): -- m/s" FontSize="13" FontWeight="Bold" />
+                                    <TextBlock x:Name="HudVertSpeedText" Text="V-SPD (HS): -- m/s" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
                             </StackPanel>
 
@@ -162,6 +174,14 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+
+                    <!-- Drone SRT Telemetry Mini-Map & Trajectory Overlay (Bottom-Left) -->
+                    <ic:TelemetryMiniMapControl x:Name="TelemetryMiniMap"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Bottom"
+                                                Margin="14,0,0,18"
+                                                Canvas.ZIndex="24"
+                                                Visibility="Collapsed" />
                 </Grid>
 
                 <!-- Left Previous Media Arrow Button -->
@@ -172,12 +192,12 @@
                         Width="46"
                         Height="46"
                         CornerRadius="23"
-                        Background="#BB0F172A"
+                        Background="{ThemeResource VaultViewerNavButtonBrush}"
                         BorderBrush="{ThemeResource VaultCardBorderBrush}"
                         BorderThickness="1"
                         ToolTipService.ToolTip="Media Sebelumnya (Panah Kiri)"
                         Click="OnPreviousMediaClicked">
-                    <ic:VaultIcon Symbol="ChevronLeft" FontSize="18" Foreground="White" />
+                    <ic:VaultIcon Symbol="ChevronLeft" FontSize="18" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                 </Button>
 
                 <!-- Right Next Media Arrow Button -->
@@ -188,12 +208,12 @@
                         Width="46"
                         Height="46"
                         CornerRadius="23"
-                        Background="#BB0F172A"
+                        Background="{ThemeResource VaultViewerNavButtonBrush}"
                         BorderBrush="{ThemeResource VaultCardBorderBrush}"
                         BorderThickness="1"
                         ToolTipService.ToolTip="Media Berikutnya (Panah Kanan)"
                         Click="OnNextMediaClicked">
-                    <ic:VaultIcon Symbol="ChevronRight" FontSize="18" Foreground="White" />
+                    <ic:VaultIcon Symbol="ChevronRight" FontSize="18" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                 </Button>
             </Grid>
 
@@ -201,7 +221,7 @@
             <Border Grid.Column="1"
                     Width="330"
                     Padding="20"
-                    Background="#CC0F172A"
+                    Background="{ThemeResource VaultViewerDrawerBrush}"
                     BorderBrush="{ThemeResource VaultCardBorderBrush}"
                     BorderThickness="1,0,0,0"
                     Visibility="{x:Bind InfoDrawerToggle.IsChecked, Mode=OneWay, Converter={StaticResource BoolToVis}}">
@@ -213,14 +233,14 @@
                                    Foreground="{ThemeResource VaultAccentBrush}" />
 
                         <StackPanel Spacing="4">
-                            <TextBlock Text="Informasi Media" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Text="Informasi Media" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                             <TextBlock x:Name="DetailSpecsText" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <MenuFlyoutSeparator />
 
                         <StackPanel Spacing="6">
-                            <TextBlock Text="Lokasi Penyimpanan" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Text="Lokasi Penyimpanan" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ic:VaultIcon Symbol="SdCard" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
                                 <TextBlock x:Name="DetailLocalPathText" FontSize="11" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" Width="260" />
@@ -236,7 +256,7 @@
                         <StackPanel Spacing="6">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <ic:VaultIcon Symbol="ShieldCheckmark" FontSize="14" Foreground="{ThemeResource VaultEmeraldBrush}" />
-                                <TextBlock Text="Sidik Jari MD5 Checksum" FontSize="12" FontWeight="SemiBold" />
+                                <TextBlock Text="Sidik Jari MD5 Checksum" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                             </StackPanel>
                             <TextBlock x:Name="DetailLocalMd5Text" FontSize="11" FontFamily="Consolas" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
                             <TextBlock x:Name="DetailCloudMd5Text" FontSize="11" FontFamily="Consolas" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
