@@ -7,7 +7,9 @@
 
 **SkyVault** adalah aplikasi desktop *native* Windows (**C# / .NET 9 + WinUI 3**) yang dirancang khusus bagi pilot drone untuk **menyinkronkan, membandingkan, mengelompokkan, memutar *streaming*, dan mengelola *footage* drone** antara **Kartu Memori (SD/MicroSD)**, **Penyimpanan Lokal PC**, dan **Banyak Akun Google Drive (*Multi-Vault*)** dalam satu galeri linimasa terpadu bergaya *Google Photos*.
 
-![Galeri Linimasa Terpadu SkyVault](docs/screenshots/01-timeline-gallery.png)
+<p align="center">
+  <img src="docs/assets/skyvault-readme-logo.png" alt="SkyVault — Drone Footage Auto-Sync & Unified Cloud Gallery" width="100%" />
+</p>
 
 ---
 
