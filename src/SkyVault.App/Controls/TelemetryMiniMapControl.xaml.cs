@@ -64,6 +64,8 @@ public sealed partial class TelemetryMiniMapControl : UserControl
     private double _panStartCenterNy;
 
     public bool IsExpanded => _isExpanded;
+    public double TargetWidth => _isExpanded ? ExpandedWidth : CompactWidth;
+    public double TargetHeight => _isExpanded ? ExpandedHeight : CompactHeight;
     public event EventHandler<bool>? ExpandedStateChanged;
 
     public TelemetryMiniMapControl()

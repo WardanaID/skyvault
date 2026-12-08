@@ -13,7 +13,13 @@ public static class CompositionMotionHelper
         public bool IsShowing;
     }
 
+    private sealed class MediaSlideState
+    {
+        public int Version;
+    }
+
     private static readonly ConditionalWeakTable<UIElement, FloatingAnimState> FloatingStates = new();
+    private static readonly ConditionalWeakTable<UIElement, MediaSlideState> MediaSlideStates = new();
     public static void AnimateCardScale(UIElement element, float targetScale)
     {
         var visual = ElementCompositionPreview.GetElementVisual(element);
@@ -136,6 +142,149 @@ public static class CompositionMotionHelper
 
         visual.StartAnimation("Translation", slide);
         visual.StartAnimation("Opacity", fade);
+    }
+
+    /// <summary>
+    /// Smoothly slides the outgoing media out and glides the incoming media in on the GPU compositor.
+    /// Safely cancels any in-flight transition if the user steps rapidly between items.
+    /// </summary>
+    public static async void AnimateMediaSlideTransition(
+        UIElement incomingLayer,
+        UIElement outgoingLayer,
+        bool isNext,
+        double viewportWidth,
+        int durationMs = 280)
+    {
+        var state = MediaSlideStates.GetOrCreateValue(incomingLayer);
+        int myVersion = ++state.Version;
+
+        float slideDistance = viewportWidth > 100.0
+            ? (float)Math.Clamp(viewportWidth * 0.42, 160.0, 460.0)
+            : 260f;
+        float incomingStartX = isNext ? slideDistance : -slideDistance;
+        float outgoingEndX = isNext ? -(slideDistance * 0.65f) : (slideDistance * 0.65f);
+
+        ElementCompositionPreview.SetIsTranslationEnabled(incomingLayer, true);
+        var inVisual = ElementCompositionPreview.GetElementVisual(incomingLayer);
+        UpdateVisualCenterPoint(incomingLayer, inVisual);
+        var compositor = inVisual.Compositor;
+
+        var slideEase = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.22f, 1.0f),
+            new Vector2(0.36f, 1.0f));
+        var fadeInEase = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.16f, 1.0f),
+            new Vector2(0.30f, 1.0f));
+
+        inVisual.StopAnimation("Translation");
+        inVisual.StopAnimation("Scale");
+        inVisual.StopAnimation("Opacity");
+
+        var inTrans = compositor.CreateVector3KeyFrameAnimation();
+        inTrans.InsertKeyFrame(0.0f, new Vector3(incomingStartX, 0f, 0f));
+        inTrans.InsertKeyFrame(1.0f, Vector3.Zero, slideEase);
+        inTrans.Duration = TimeSpan.FromMilliseconds(durationMs);
+
+        var inScale = compositor.CreateVector3KeyFrameAnimation();
+        inScale.InsertKeyFrame(0.0f, new Vector3(0.975f, 0.975f, 1.0f));
+        inScale.InsertKeyFrame(1.0f, Vector3.One, slideEase);
+        inScale.Duration = TimeSpan.FromMilliseconds(durationMs);
+
+        var inFade = compositor.CreateScalarKeyFrameAnimation();
+        inFade.InsertKeyFrame(0.0f, 0.0f);
+        inFade.InsertKeyFrame(1.0f, 1.0f, fadeInEase);
+        inFade.Duration = TimeSpan.FromMilliseconds(Math.Max(140, durationMs - 60));
+
+        inVisual.StartAnimation("Translation", inTrans);
+        inVisual.StartAnimation("Scale", inScale);
+        inVisual.StartAnimation("Opacity", inFade);
+
+        bool animateOutgoing = outgoingLayer.Visibility == Visibility.Visible;
+        if (animateOutgoing)
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(outgoingLayer, true);
+            var outVisual = ElementCompositionPreview.GetElementVisual(outgoingLayer);
+            UpdateVisualCenterPoint(outgoingLayer, outVisual);
+
+            var fadeOutEase = compositor.CreateCubicBezierEasingFunction(
+                new Vector2(0.25f, 0.1f),
+                new Vector2(0.25f, 1.0f));
+
+            outVisual.StopAnimation("Translation");
+            outVisual.StopAnimation("Scale");
+            outVisual.StopAnimation("Opacity");
+
+            int outMoveMs = Math.Max(180, durationMs - 30);
+            int outFadeMs = Math.Max(140, durationMs - 80);
+
+            var outTrans = compositor.CreateVector3KeyFrameAnimation();
+            outTrans.InsertKeyFrame(0.0f, Vector3.Zero);
+            outTrans.InsertKeyFrame(1.0f, new Vector3(outgoingEndX, 0f, 0f), slideEase);
+            outTrans.Duration = TimeSpan.FromMilliseconds(outMoveMs);
+
+            var outScale = compositor.CreateVector3KeyFrameAnimation();
+            outScale.InsertKeyFrame(0.0f, Vector3.One);
+            outScale.InsertKeyFrame(1.0f, new Vector3(0.96f, 0.96f, 1.0f), slideEase);
+            outScale.Duration = TimeSpan.FromMilliseconds(outMoveMs);
+
+            var outFade = compositor.CreateScalarKeyFrameAnimation();
+            outFade.InsertKeyFrame(0.0f, 1.0f);
+            outFade.InsertKeyFrame(1.0f, 0.0f, fadeOutEase);
+            outFade.Duration = TimeSpan.FromMilliseconds(outFadeMs);
+
+            outVisual.StartAnimation("Translation", outTrans);
+            outVisual.StartAnimation("Scale", outScale);
+            outVisual.StartAnimation("Opacity", outFade);
+
+            await Task.Delay(durationMs);
+            if (state.Version != myVersion)
+            {
+                return;
+            }
+
+            outgoingLayer.Visibility = Visibility.Collapsed;
+            if (outgoingLayer is Microsoft.UI.Xaml.Controls.Image outImage)
+            {
+                outImage.Source = null;
+            }
+
+            outVisual.StopAnimation("Translation");
+            outVisual.StopAnimation("Scale");
+            outVisual.StopAnimation("Opacity");
+            outVisual.Opacity = 1.0f;
+            outVisual.Scale = Vector3.One;
+            outVisual.Properties.InsertVector3("Translation", Vector3.Zero);
+        }
+    }
+
+    public static void ResetMediaSlideTransition(UIElement incomingLayer, UIElement outgoingLayer)
+    {
+        var state = MediaSlideStates.GetOrCreateValue(incomingLayer);
+        state.Version++;
+
+        ElementCompositionPreview.SetIsTranslationEnabled(incomingLayer, true);
+        var inVisual = ElementCompositionPreview.GetElementVisual(incomingLayer);
+        inVisual.StopAnimation("Translation");
+        inVisual.StopAnimation("Scale");
+        inVisual.StopAnimation("Opacity");
+        inVisual.Opacity = 1.0f;
+        inVisual.Scale = Vector3.One;
+        inVisual.Properties.InsertVector3("Translation", Vector3.Zero);
+
+        outgoingLayer.Visibility = Visibility.Collapsed;
+        if (outgoingLayer is Microsoft.UI.Xaml.Controls.Image outImage)
+        {
+            outImage.Source = null;
+        }
+
+        ElementCompositionPreview.SetIsTranslationEnabled(outgoingLayer, true);
+        var outVisual = ElementCompositionPreview.GetElementVisual(outgoingLayer);
+        outVisual.StopAnimation("Translation");
+        outVisual.StopAnimation("Scale");
+        outVisual.StopAnimation("Opacity");
+        outVisual.Opacity = 1.0f;
+        outVisual.Scale = Vector3.One;
+        outVisual.Properties.InsertVector3("Translation", Vector3.Zero);
     }
 
     /// <summary>

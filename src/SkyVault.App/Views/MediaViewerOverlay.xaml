@@ -100,16 +100,28 @@
             <!-- Media Stage + Left/Right Navigation Arrows -->
             <Grid Grid.Column="0">
                 <Grid x:Name="MediaStageContainer" Margin="18" SizeChanged="OnMediaStageSizeChanged">
-                    <!-- Instant Preview Image (Displayed immediately during open/close transition & for Photos) -->
-                    <Image x:Name="StillPreviewImage"
-                           Stretch="Uniform" />
+                    <!-- Clipped Media Viewport (Media slides smoothly inside this bounds while HUD/MiniMap stay anchored) -->
+                    <Grid x:Name="MediaViewportClipGrid" SizeChanged="OnMediaViewportSizeChanged">
+                        <!-- Outgoing Media Snapshot Layer (slides out smoothly during Prev/Next stepping) -->
+                        <Image x:Name="OutgoingTransitionImage"
+                               Stretch="Uniform"
+                               IsHitTestVisible="False"
+                               Visibility="Collapsed" />
 
-                    <!-- Native WinUI 3 Video Player -->
-                    <MediaPlayerElement x:Name="VideoPlayer"
-                                        AreTransportControlsEnabled="True"
-                                        AutoPlay="True"
-                                        Stretch="Uniform"
-                                        Visibility="Collapsed" />
+                        <!-- Active / Incoming Media Layer -->
+                        <Grid x:Name="ActiveMediaContentGrid">
+                            <!-- Instant Preview Image (Displayed immediately during open/close/slide transition & for Photos) -->
+                            <Image x:Name="StillPreviewImage"
+                                   Stretch="Uniform" />
+
+                            <!-- Native WinUI 3 Video Player -->
+                            <MediaPlayerElement x:Name="VideoPlayer"
+                                                AreTransportControlsEnabled="True"
+                                                AutoPlay="True"
+                                                Stretch="Uniform"
+                                                Visibility="Collapsed" />
+                        </Grid>
+                    </Grid>
 
                     <!-- Cloud Streaming Buffering Indicator -->
                     <Border x:Name="CloudOnlyNotice"
@@ -142,35 +154,54 @@
                             BorderBrush="{ThemeResource VaultBannerBorderBrush}"
                             BorderThickness="1"
                             Canvas.ZIndex="22"
+                            SizeChanged="OnTelemetryOverlaySizeChanged"
                             Visibility="Collapsed">
-                        <StackPanel Spacing="6">
-                            <StackPanel Orientation="Horizontal" Spacing="20" HorizontalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
+                        <StackPanel x:Name="HudContentStack" Spacing="6">
+                            <Grid x:Name="HudMetricsGrid"
+                                  HorizontalAlignment="Center"
+                                  ColumnSpacing="20"
+                                  RowSpacing="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel x:Name="HudAltGroup" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
                                     <TextBlock x:Name="HudAltText" Text="ALT (H): -- m" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                <StackPanel x:Name="HudDistGroup" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="Location" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
                                     <TextBlock x:Name="HudDistText" Text="DIST (D): -- m" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                <StackPanel x:Name="HudSpeedGroup" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="TopSpeed" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
                                     <TextBlock x:Name="HudSpeedText" Text="SPD (DS): -- m/s" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                <StackPanel x:Name="HudVertSpeedGroup" Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Spacing="6">
                                     <ic:VaultIcon Symbol="ArrowUp" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
                                     <TextBlock x:Name="HudVertSpeedText" Text="V-SPD (HS): -- m/s" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
 
-                            <StackPanel Orientation="Horizontal" Spacing="20" HorizontalAlignment="Center">
+                            <StackPanel x:Name="HudSecondaryPanel" Orientation="Horizontal" Spacing="20" HorizontalAlignment="Center">
                                 <TextBlock x:Name="HudGpsText"
                                            Text="GPS: --"
                                            FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
                                            Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                                 <TextBlock x:Name="HudCameraText"
                                            Text="ISO -- | Shutter -- | EV --"
                                            FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
                                            Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                             </StackPanel>
                         </StackPanel>
@@ -182,6 +213,7 @@
                                                 VerticalAlignment="Bottom"
                                                 Margin="14,0,0,18"
                                                 Canvas.ZIndex="24"
+                                                SizeChanged="OnTelemetryOverlaySizeChanged"
                                                 Visibility="Collapsed" />
                 </Grid>
 
