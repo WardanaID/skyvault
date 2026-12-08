@@ -25,7 +25,7 @@
             </Grid.ColumnDefinitions>
 
             <TextBlock Grid.Column="0"
-                       Text="Manajer File Drive"
+                       Text="{x:Bind ViewModel.Loc.NavDriveExplorer, Mode=OneWay}"
                        FontSize="22"
                        FontWeight="Bold"
                        VerticalAlignment="Center"
@@ -35,20 +35,20 @@
                       Grid.Column="1"
                       HorizontalAlignment="Stretch"
                       VerticalAlignment="Center"
-                      PlaceholderText="Pilih Akun Google Drive"
+                      PlaceholderText="{x:Bind ViewModel.Loc.ExplorerSelectAccountPlaceholder, Mode=OneWay}"
                       SelectionChanged="OnAccountComboChanged" />
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <Button Click="OnGoMyDriveRootClicked" Style="{StaticResource VaultSubtleButtonStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <ic:VaultIcon Symbol="Cloud" FontSize="13" />
-                        <TextBlock Text="My Drive" />
+                        <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerMyDrive, Mode=OneWay}" />
                     </StackPanel>
                 </Button>
                 <Button Click="OnGoDroneRootClicked" Style="{StaticResource VaultSubtleButtonStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <ic:VaultIcon Symbol="Folder" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
-                        <TextBlock Text="Folder Utama Drone" />
+                        <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerDroneRootBtn, Mode=OneWay}" />
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -56,7 +56,7 @@
             <TextBox x:Name="LocalFilterBox"
                      Grid.Column="4"
                      VerticalAlignment="Center"
-                     PlaceholderText="Filter nama di folder ini..."
+                     PlaceholderText="{x:Bind ViewModel.Loc.ExplorerFilterPlaceholder, Mode=OneWay}"
                      TextChanged="OnFilterTextChanged" />
         </Grid>
 
@@ -70,10 +70,10 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                    <Button x:Name="UpFolderBtn" Click="OnUpFolderClicked" Padding="9,7" ToolTipService.ToolTip="Naik Satu Folder">
+                    <Button x:Name="UpFolderBtn" Click="OnUpFolderClicked" Padding="9,7" ToolTipService.ToolTip="{x:Bind ViewModel.Loc.ExplorerTipUpFolder, Mode=OneWay}">
                         <ic:VaultIcon Symbol="ArrowUp" FontSize="14" />
                     </Button>
-                    <Button Click="OnRefreshClicked" Padding="9,7" ToolTipService.ToolTip="Muat Ulang Folder">
+                    <Button Click="OnRefreshClicked" Padding="9,7" ToolTipService.ToolTip="{x:Bind ViewModel.Loc.ExplorerTipRefresh, Mode=OneWay}">
                         <ic:VaultIcon Symbol="ArrowClockwise" FontSize="14" />
                     </Button>
                 </StackPanel>
@@ -99,39 +99,39 @@
                     <Button Click="OnNewFolderClicked" Style="{StaticResource VaultSubtleButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="FolderAdd" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
-                            <TextBlock Text="Folder Baru" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerBtnNewFolder, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
                     <Button Click="OnUploadFileHereClicked" Style="{StaticResource VaultPrimaryButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" />
-                            <TextBlock Text="Upload File" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerBtnUploadFile, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
                     <Button x:Name="DownloadBtn" Click="OnDownloadSelectedClicked" Style="{StaticResource VaultSubtleButtonStyle}" IsEnabled="False">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="ArrowDownload" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
-                            <TextBlock Text="Unduh ke PC" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerBtnDownloadPc, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
                     <Button x:Name="RenameBtn" Click="OnRenameSelectedClicked" Style="{StaticResource VaultSubtleButtonStyle}" IsEnabled="False">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="Edit" FontSize="13" />
-                            <TextBlock Text="Ganti Nama" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerBtnRename, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
                     <Button x:Name="DeleteBtn" Click="OnDeleteSelectedClicked" Style="{StaticResource VaultSubtleButtonStyle}" IsEnabled="False">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="Delete" FontSize="13" Foreground="{ThemeResource VaultDangerBrush}" />
-                            <TextBlock Text="Hapus" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerBtnDelete, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="OpenWebBtn" Click="OnOpenWebClicked" Padding="9,7" IsEnabled="False" ToolTipService.ToolTip="Buka di Browser Google Drive">
+                    <Button x:Name="OpenWebBtn" Click="OnOpenWebClicked" Padding="9,7" IsEnabled="False" ToolTipService.ToolTip="{x:Bind ViewModel.Loc.ExplorerTipOpenWeb, Mode=OneWay}">
                         <ic:VaultIcon Symbol="Open" FontSize="13" />
                     </Button>
                 </StackPanel>
@@ -162,10 +162,10 @@
                 <ColumnDefinition Width="165" />
                 <ColumnDefinition Width="145" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="1" Text="NAMA FILE / FOLDER (Klik ganda folder untuk membuka)" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-            <TextBlock Grid.Column="2" Text="UKURAN" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-            <TextBlock Grid.Column="3" Text="TERAKHIR DIUBAH" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-            <TextBlock Grid.Column="4" Text="MD5 CHECKSUM" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.Loc.ExplorerColName, Mode=OneWay}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.Loc.ExplorerColSize, Mode=OneWay}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="3" Text="{x:Bind ViewModel.Loc.ExplorerColModified, Mode=OneWay}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+            <TextBlock Grid.Column="4" Text="{x:Bind ViewModel.Loc.ExplorerColMd5, Mode=OneWay}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
         </Grid>
 
         <!-- Row 4: Explorer File & Folder List + Empty State -->
@@ -177,14 +177,14 @@
                             Spacing="12"
                             Visibility="Collapsed">
                     <ic:VaultIcon Symbol="Cloud" FontSize="34" Foreground="{ThemeResource VaultAccentBrush}" />
-                    <TextBlock Text="Belum ada akun Google Drive tertaut" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
+                    <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerNoAccountTitle, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
                     <Button Style="{StaticResource VaultPrimaryButtonStyle}" HorizontalAlignment="Center" Click="OnGoAccountsClicked">
-                        <TextBlock Text="Hubungkan Akun Google Drive" />
+                        <TextBlock Text="{x:Bind ViewModel.Loc.ExplorerNoAccountBtn, Mode=OneWay}" />
                     </Button>
                 </StackPanel>
 
                 <TextBlock x:Name="EmptyFolderText"
-                           Text="Folder ini masih kosong."
+                           Text="{x:Bind ViewModel.Loc.ExplorerEmptyFolder, Mode=OneWay}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
                            Foreground="{ThemeResource VaultSecondaryTextBrush}"

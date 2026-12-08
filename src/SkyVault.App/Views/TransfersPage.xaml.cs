@@ -19,12 +19,29 @@ public sealed partial class TransfersPage : Page
             JobsRepeater.ItemsSource = ViewModel.RunningAndQueuedJobs;
             SelectCurrentBandwidthOption();
             UpdatePauseLabel();
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             _loading = false;
         };
+        Unloaded += (_, _) =>
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        };
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.IsQueuePaused))
+        {
+            ViewModel.RunOnUi(UpdatePauseLabel);
+        }
     }
 
     private void SelectCurrentBandwidthOption()
     {
+        BandwidthUnlimitedItem.Content = ViewModel.Loc.SpeedUnlimited;
+        BandwidthCombo.SelectedIndex = -1;
+
         string targetTag = ViewModel.Settings.BandwidthLimitKbps.ToString();
         for (int i = 0; i < BandwidthCombo.Items.Count; i++)
         {

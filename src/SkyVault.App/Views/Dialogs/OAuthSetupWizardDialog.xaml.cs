@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SkyVault.App.Helpers;
 using SkyVault.App.ViewModels;
+using SkyVault.Core.Localization;
 using Windows.ApplicationModel.DataTransfer;
 using WinRT.Interop;
 
@@ -20,9 +21,23 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
         _viewModel = viewModel;
         InitializeComponent();
 
+        var loc = LocalizationService.Instance;
+        Title = loc["OAuthDlgTitle"];
+        PrimaryButtonText = loc["OAuthDlgPrimaryBtn"];
+        CloseButtonText = loc.Close;
+        TipBannerText.Text = loc["OAuthDlgTipBanner"];
+        ReqHeaderText.Text = loc["OAuthDlgReqHeader"];
+        Step1Text.Text = loc["OAuthDlgStep1"];
+        Step2Text.Text = loc["OAuthDlgStep2"];
+        Step3Text.Text = loc["OAuthDlgStep3"];
+        StatusFileText.Text = loc["OAuthDlgDropPrompt"];
+        BrowseBtnText.Text = loc["OAuthDlgBrowseBtn"];
+        DpapiNoticeText.Text = loc["OAuthDlgDpapiNotice"];
+        EnableApiLinkBtn.Content = loc["OAuthDlgEnableApiLink"];
+
         if (_viewModel.AuthService.HasConfiguredCredentials())
         {
-            StatusFileText.Text = "Kredensial OAuth sudah tersimpan aman. Kamu bisa langsung klik Hubungkan via OAuth Kustom atau mengganti file JSON.";
+            StatusFileText.Text = loc["OAuthDlgAlreadyConfigured"];
         }
     }
 
@@ -46,7 +61,7 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
     {
         if (App.MainAppWindow is null) return;
         IntPtr hwnd = WindowNative.GetWindowHandle(App.MainAppWindow);
-        string? jsonPath = NativeFileDialogs.PickJsonFile(hwnd, "Pilih File credentials.json Google Cloud");
+        string? jsonPath = NativeFileDialogs.PickJsonFile(hwnd, LocalizationService.Instance["OAuthDlgPickJsonTitle"]);
         if (!string.IsNullOrWhiteSpace(jsonPath))
         {
             await ImportFileAsync(jsonPath);
@@ -60,7 +75,7 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
             ErrorText.Visibility = Visibility.Collapsed;
             EnableApiLinkBtn.Visibility = Visibility.Collapsed;
             await Task.Run(() => _viewModel.AuthService.ImportCredentialsJsonAsync(path));
-            StatusFileText.Text = $"Berhasil mengimpor & mengenkripsi: {Path.GetFileName(path)}";
+            StatusFileText.Text = LocalizationService.Instance.Format("OAuthDlgImportedFormat", Path.GetFileName(path));
         }
         catch (Exception ex)
         {
@@ -72,12 +87,13 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
     private async void OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         var deferral = args.GetDeferral();
+        var loc = LocalizationService.Instance;
         try
         {
             if (!_viewModel.AuthService.HasConfiguredCredentials())
             {
                 args.Cancel = true;
-                ErrorText.Text = "Impor file credentials.json terlebih dahulu sebelum melanjutkan login.";
+                ErrorText.Text = loc["OAuthDlgImportFirstError"];
                 ErrorText.Visibility = Visibility.Visible;
                 return;
             }
@@ -94,20 +110,20 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
                     int indexed = await _viewModel.SyncCloudIndexForAccountAsync(account).ConfigureAwait(false);
                     await _viewModel.ReloadAccountsAsync().ConfigureAwait(false);
                     await _viewModel.ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
-                    _viewModel.RaiseToast($"OAuth Kustom aktif untuk {account.Email}: {indexed} klip terindeks dari Google Drive.");
+                    _viewModel.RaiseToast(loc.Format("OAuthDlgActiveToastFormat", account.Email, indexed));
                 }
                 catch (Exception syncEx)
                 {
-                    SkyVault.Core.Services.AppDiagnosticsLogger.LogError("AuthSync", $"Gagal menyinkronkan indeks awal {account.Email}", ex: syncEx);
-                    _viewModel.RaiseToast($"Indeks awal {account.Email} mengalami kendala: {syncEx.Message}");
+                    SkyVault.Core.Services.AppDiagnosticsLogger.LogError("AuthSync", $"Failed to sync initial index for {account.Email}", ex: syncEx);
+                    _viewModel.RaiseToast(loc.Format("OAuthDlgSyncErrorToastFormat", account.Email, syncEx.Message));
                 }
             });
-            _viewModel.RaiseToast($"Akun {account.Email} beralih ke jalur cepat OAuth Kustom! Menyinkronkan indeks Drive...");
+            _viewModel.RaiseToast(loc.Format("OAuthDlgSwitchedToastFormat", account.Email));
         }
         catch (Exception ex)
         {
             args.Cancel = true;
-            ErrorText.Text = $"Gagal login OAuth: {ex.Message}";
+            ErrorText.Text = loc.Format("OAuthDlgLoginFailedFormat", ex.Message);
             ErrorText.Visibility = Visibility.Visible;
 
             var urlMatch = ConsoleUrlRegex().Match(ex.Message);

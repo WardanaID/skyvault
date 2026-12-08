@@ -93,14 +93,14 @@
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="Warning" FontSize="12" Foreground="{ThemeResource VaultAmberBrush}" />
                             <TextBlock FontSize="12">
-                                <Run Text="Belum Upload: " Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                <Run Text="{x:Bind ViewModel.Loc.LabelPendingColon, Mode=OneWay}" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                                 <Run Text="{x:Bind ViewModel.PrimarySdCard.FormattedPending, Mode=OneWay}" FontWeight="SemiBold" />
                             </TextBlock>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ic:VaultIcon Symbol="CloudCheckmark" FontSize="12" Foreground="{ThemeResource VaultEmeraldBrush}" />
                             <TextBlock FontSize="12">
-                                <Run Text="Sudah di Cloud: " Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                <Run Text="{x:Bind ViewModel.Loc.LabelSyncedColon, Mode=OneWay}" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                                 <Run Text="{x:Bind ViewModel.PrimarySdCard.FormattedSynced, Mode=OneWay}" FontWeight="SemiBold" />
                             </TextBlock>
                         </StackPanel>
@@ -198,14 +198,14 @@
                           SelectedIndex="0"
                           SelectionChanged="OnMediaTypeSelectionChanged"
                           MinWidth="165">
-                    <ComboBoxItem Content="Semua Media" />
-                    <ComboBoxItem Content="Video (.MP4 / .MOV)" />
-                    <ComboBoxItem Content="Foto &amp; RAW (.JPG / .DNG)" />
+                    <ComboBoxItem x:Name="MediaAllItem" Content="{x:Bind ViewModel.Loc.MediaAll, Mode=OneWay}" />
+                    <ComboBoxItem x:Name="MediaVideoItem" Content="{x:Bind ViewModel.Loc.MediaVideo, Mode=OneWay}" />
+                    <ComboBoxItem x:Name="MediaPhotoItem" Content="{x:Bind ViewModel.Loc.MediaPhoto, Mode=OneWay}" />
                 </ComboBox>
 
                 <ComboBox x:Name="AccountFilterCombo"
                           MinWidth="185"
-                          PlaceholderText="Semua Akun Drive"
+                          PlaceholderText="{x:Bind ViewModel.Loc.AccountAll, Mode=OneWay}"
                           SelectionChanged="OnAccountFilterSelectionChanged" />
 
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -218,7 +218,7 @@
                             VerticalAlignment="Center" />
                 </StackPanel>
 
-                <Button ToolTipService.ToolTip="Pindai Ulang"
+                <Button ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipRescan, Mode=OneWay}"
                         Command="{x:Bind ViewModel.TriggerRescanCommand}"
                         Padding="9,8">
                     <ic:VaultIcon Symbol="ArrowClockwise" FontSize="14" />
@@ -492,14 +492,14 @@
                     <Button Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnUploadSelectedClicked">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" />
-                            <TextBlock Text="Upload ke Drive" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnUploadToDrive, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
                     <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnOffloadSelectedClicked">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <ic:VaultIcon Symbol="Flash" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
-                            <TextBlock Text="Quick Offload PC" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnQuickOffloadShort, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 

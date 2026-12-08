@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 using Windows.UI;
 
@@ -105,7 +106,26 @@ public sealed class SyncStatusIcon : Grid
             VerticalAlignment = VerticalAlignment.Center
         };
         Children.Add(_row);
+        Loaded += OnControlLoaded;
+        Unloaded += OnControlUnloaded;
         RebuildVisual();
+    }
+
+    private void OnControlLoaded(object sender, RoutedEventArgs e)
+    {
+        LocalizationService.Instance.PropertyChanged -= OnLocalizationChanged;
+        LocalizationService.Instance.PropertyChanged += OnLocalizationChanged;
+        RebuildVisual();
+    }
+
+    private void OnControlUnloaded(object sender, RoutedEventArgs e)
+    {
+        LocalizationService.Instance.PropertyChanged -= OnLocalizationChanged;
+    }
+
+    private void OnLocalizationChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        DispatcherQueue?.TryEnqueue(RebuildVisual);
     }
 
     private static void OnVisualPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -147,6 +167,7 @@ public sealed class SyncStatusIcon : Grid
         bool isRemovable,
         string? email)
     {
+        var loc = LocalizationService.Instance;
         string accountSuffix = !string.IsNullOrWhiteSpace(email) ? $" ({email})" : string.Empty;
 
         return status switch
@@ -156,49 +177,49 @@ public sealed class SyncStatusIcon : Grid
                 PureWhiteBrush,
                 PureWhiteBrush,
                 false,
-                $"Tersimpan di Google Drive{accountSuffix}"),
+                loc.Format("SyncIconTipCloudOnlyFormat", accountSuffix)),
 
             FootageSyncStatus.SyncedBoth when isRemovable => (
                 CheckGlyphSvg,
                 EmeraldBrush,
                 PureWhiteBrush,
                 true,
-                $"Sudah di-upload ke Google Drive{accountSuffix} & masih ada di Kartu Memori"),
+                loc.Format("SyncIconTipSyncedSdFormat", accountSuffix)),
 
             FootageSyncStatus.SyncedBoth => (
                 CheckGlyphSvg,
                 EmeraldBrush,
                 PureWhiteBrush,
                 false,
-                $"Sudah di-upload ke Google Drive{accountSuffix} & tersimpan di PC"),
+                loc.Format("SyncIconTipSyncedPcFormat", accountSuffix)),
 
             FootageSyncStatus.LocalOnly => (
                 CrossGlyphSvg,
                 AmberBrush,
                 PureWhiteBrush,
                 isRemovable,
-                isRemovable ? "Belum di-upload (Hanya di Kartu Memori)" : "Belum di-upload (Hanya di PC)"),
+                isRemovable ? loc["SyncIconTipLocalSd"] : loc["SyncIconTipLocalPc"]),
 
             FootageSyncStatus.Staging or FootageSyncStatus.Queued or FootageSyncStatus.Uploading => (
                 UpArrowGlyphSvg,
                 SkyCyanBrush,
                 SkyCyanBrush,
                 isRemovable,
-                "Sedang disinkronkan ke Google Drive"),
+                loc["SyncIconTipSyncing"]),
 
             FootageSyncStatus.Paused => (
                 PauseGlyphSvg,
                 SlateBrush,
                 SlateBrush,
                 isRemovable,
-                "Sinkronisasi dijeda"),
+                loc["SyncIconTipPaused"]),
 
             FootageSyncStatus.Error => (
                 ErrorGlyphSvg,
                 CoralRedBrush,
                 CoralRedBrush,
                 isRemovable,
-                "Gagal sinkronisasi — buka antrean untuk detail"),
+                loc["SyncIconTipError"]),
 
             _ => (null, PureWhiteBrush, PureWhiteBrush, false, string.Empty)
         };

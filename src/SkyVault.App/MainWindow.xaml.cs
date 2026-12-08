@@ -282,17 +282,17 @@ public sealed partial class MainWindow : Window
             {
                 int remaining = ViewModel.RunningAndQueuedJobs.Count;
                 string activeSummary = remaining > 0
-                    ? $"Saat ini SkyVault masih meng-upload {remaining} klip footage ke Google Drive ({ViewModel.OverallQueueSummary}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses transfer yang sedang berjalan."
-                    : $"Saat ini SkyVault masih menjalankan proses penyalinan / pengunduhan file ({ViewModel.CopyWidgetHeaderText}).\n\nMenutup penuh aplikasi sekarang akan menghentikan proses tersebut.";
+                    ? ViewModel.Loc.Format("CloseWarnUploadBodyFormat", remaining, ViewModel.OverallQueueSummary)
+                    : ViewModel.Loc.Format("CloseWarnCopyBodyFormat", ViewModel.CopyWidgetHeaderText);
 
                 var warnDialog = new ContentDialog
                 {
                     XamlRoot = RootGrid.XamlRoot,
-                    Title = "Peringatan: Transfer Sedang Berjalan",
+                    Title = ViewModel.Loc["CloseWarnTitle"],
                     Content = activeSummary,
-                    PrimaryButtonText = "Sembunyikan ke System Tray (Tetap Jalan)",
-                    SecondaryButtonText = "Hentikan & Keluar",
-                    CloseButtonText = "Batal (Tetap di SkyVault)",
+                    PrimaryButtonText = ViewModel.Loc["CloseWarnBtnTray"],
+                    SecondaryButtonText = ViewModel.Loc["CloseWarnBtnExit"],
+                    CloseButtonText = ViewModel.Loc["CloseWarnBtnStay"],
                     DefaultButton = ContentDialogButton.Primary
                 };
 
@@ -301,8 +301,8 @@ public sealed partial class MainWindow : Window
                 {
                     sender.Hide();
                     ViewModel.TrayService.ShowNotification(
-                        "SkyVault Berjalan di System Tray",
-                        "Proses upload footage ke Google Drive tetap dilanjutkan dengan aman di latar belakang.");
+                        ViewModel.Loc["TrayRunningTitle"],
+                        ViewModel.Loc["TrayRunningBody"]);
                 }
                 else if (choice == ContentDialogResult.Secondary)
                 {

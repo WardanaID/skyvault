@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using SkyVault.Core.Data;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
@@ -96,7 +97,7 @@ public sealed class DriveResumableUploadEngine
 
         if (!File.Exists(activeSourceFile))
         {
-            throw new FileNotFoundException("File sumber footage tidak ditemukan untuk di-upload.", activeSourceFile);
+            throw new FileNotFoundException(LocalizationService.Instance["EngineSourceFileMissing"], activeSourceFile);
         }
 
         long totalSize = new FileInfo(activeSourceFile).Length;
@@ -127,7 +128,7 @@ public sealed class DriveResumableUploadEngine
             $"Memulai proses upload ({UnifiedFootageItem.FormatBytes(totalSize)}) ke {input.TargetAccountEmail} [{input.AuthProvider}]",
             input.FileName);
 
-        ReportStage(TransferStage.ConnectingDrive, 0, 0, null, "Menyiapkan folder tujuan di Google Drive...");
+        ReportStage(TransferStage.ConnectingDrive, 0, 0, null, LocalizationService.Instance["EnginePreparingDestFolder"]);
 
         DateTime effectiveCaptureLocal = FootageTimestampResolver.IsPlausibleCaptureTime(input.CaptureTimeLocal)
             ? FootageTimestampResolver.NormalizeLocalCaptureTime(input.CaptureTimeLocal)
@@ -193,7 +194,7 @@ public sealed class DriveResumableUploadEngine
 
         if (string.IsNullOrWhiteSpace(sessionUri) && !gotFinalMetadata)
         {
-            ReportStage(TransferStage.ConnectingDrive, 0, 0, null, "Membuka sesi Resumable Upload Google Drive...");
+            ReportStage(TransferStage.ConnectingDrive, 0, 0, null, LocalizationService.Instance["EngineOpeningResumable"]);
             sessionUri = await InitiateResumableSessionAsync(
                 input.FileName,
                 GetMimeTypeForExtension(Path.GetExtension(input.FileName)),
@@ -221,7 +222,7 @@ public sealed class DriveResumableUploadEngine
         long currentBytesSent = resumeOffset;
         double currentSpeed = 0;
         int isInFinalCommitTail = 0;
-        string activeTailDetail = "Menyelesaikan komit akhir di server Google Drive...";
+        string activeTailDetail = LocalizationService.Instance["EngineFinalCommitTail"];
 
         if (!gotFinalMetadata)
         {
@@ -231,8 +232,8 @@ public sealed class DriveResumableUploadEngine
                 0,
                 null,
                 resumeOffset > 0
-                    ? $"Melanjutkan upload dari {UnifiedFootageItem.FormatBytes(resumeOffset)}..."
-                    : "Mengirim stream data ke Google Drive...");
+                    ? LocalizationService.Instance.Format("EngineResumingFromOffsetFormat", UnifiedFootageItem.FormatBytes(resumeOffset))
+                    : LocalizationService.Instance["EngineStreamingData"]);
 
             using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             int inStreamPhase = 1;
@@ -286,7 +287,7 @@ public sealed class DriveResumableUploadEngine
 
                     if (tailModeActive)
                     {
-                        Volatile.Write(ref activeTailDetail, "Menyelesaikan komit akhir di server Google Drive...");
+                        Volatile.Write(ref activeTailDetail, LocalizationService.Instance["EngineFinalCommitTail"]);
                         ReportStage(
                             TransferStage.VerifyingServerMd5,
                             segmentStart,
@@ -346,7 +347,7 @@ public sealed class DriveResumableUploadEngine
                         position = totalSize;
                         Interlocked.Exchange(ref currentBytesSent, totalSize);
                         double finalSpd = Math.Max(Volatile.Read(ref currentSpeed), throughputTracker.GetCurrentSpeedBytesPerSec());
-                        ReportStage(TransferStage.VerifyingServerMd5, totalSize, finalSpd, 0, "Memverifikasi sidik jari MD5 server...");
+                        ReportStage(TransferStage.VerifyingServerMd5, totalSize, finalSpd, 0, LocalizationService.Instance["EngineVerifyingServerMd5"]);
                         break;
                     }
 
@@ -382,7 +383,7 @@ public sealed class DriveResumableUploadEngine
             webLink = uploadedFileJson.TryGetProperty("webViewLink", out var wEl) ? wEl.GetString() : null;
         }
 
-        ReportStage(TransferStage.VerifyingServerMd5, totalSize, Volatile.Read(ref currentSpeed), 0, "Memverifikasi sidik jari MD5 di server Google Drive...");
+        ReportStage(TransferStage.VerifyingServerMd5, totalSize, Volatile.Read(ref currentSpeed), 0, LocalizationService.Instance["EngineVerifyingServerMd5"]);
 
         if (string.IsNullOrWhiteSpace(driveMd5) && !string.IsNullOrWhiteSpace(driveFileId))
         {
@@ -398,7 +399,7 @@ public sealed class DriveResumableUploadEngine
             !string.IsNullOrWhiteSpace(driveMd5) &&
             !string.Equals(input.Md5Checksum, driveMd5, StringComparison.OrdinalIgnoreCase))
         {
-            string mismatchMsg = $"Integritas MD5 server tidak cocok! Lokal={input.Md5Checksum}, Cloud={driveMd5}";
+            string mismatchMsg = LocalizationService.Instance.Format("EngineMd5MismatchFormat", input.Md5Checksum, driveMd5);
             AppDiagnosticsLogger.LogError("Upload", mismatchMsg, input.FileName);
             throw new InvalidDataException(mismatchMsg);
         }
@@ -406,7 +407,7 @@ public sealed class DriveResumableUploadEngine
         bool uploadedSrt = false;
         if (!string.IsNullOrWhiteSpace(input.CompanionSrtPath) && File.Exists(input.CompanionSrtPath))
         {
-            ReportStage(TransferStage.UploadingCompanionSrt, totalSize, Volatile.Read(ref currentSpeed), 0, "Mengunggah file telemetri pendamping (.SRT)...");
+            ReportStage(TransferStage.UploadingCompanionSrt, totalSize, Volatile.Read(ref currentSpeed), 0, LocalizationService.Instance["EngineUploadingSrt"]);
             uploadedSrt = await TryUploadSmallSidecarMultipartAsync(
                 input.CompanionSrtPath,
                 targetFolderId,
@@ -461,7 +462,7 @@ public sealed class DriveResumableUploadEngine
             input.FileName,
             $"DriveFileId={driveFileId}, Folder={relativeFolderPath}, CompanionSrt={uploadedSrt}");
 
-        ReportStage(TransferStage.Completed, totalSize, Volatile.Read(ref currentSpeed), 0, "Terverifikasi MD5 100%");
+        ReportStage(TransferStage.Completed, totalSize, Volatile.Read(ref currentSpeed), 0, LocalizationService.Instance["StageVerified100"]);
         return cloudRecord;
     }
 
@@ -475,7 +476,7 @@ public sealed class DriveResumableUploadEngine
         IProgress<string>? statusProgress,
         CancellationToken ct)
     {
-        statusProgress?.Report("Memeriksa profil & kuota Google Drive...");
+        statusProgress?.Report(LocalizationService.Instance["EngineCheckingProfileQuota"]);
         var (permId, email, displayName, quotaUsed, quotaTotal) =
             await FetchUserAboutWithRetryAsync(accessTokenProvider, ct, fallbackEmail: currentEmail).ConfigureAwait(false);
         _ = permId;
@@ -545,7 +546,7 @@ public sealed class DriveResumableUploadEngine
         {
             ct.ThrowIfCancellationRequested();
             var (folderId, relPath) = folderQueue.Dequeue();
-            statusProgress?.Report($"Mengindeks {resolvedEmail}: /{relPath}...");
+            statusProgress?.Report(LocalizationService.Instance.Format("EngineIndexingPathFormat", resolvedEmail, relPath));
 
             string? pageToken = null;
             do
@@ -1054,7 +1055,7 @@ public sealed class DriveResumableUploadEngine
                 if (resp.StatusCode == HttpStatusCode.Unauthorized && attempt < MaxAttempts)
                 {
                     forceTokenRefresh = true;
-                    onRetryNotice("Memperbarui token akses Google Drive...");
+                    onRetryNotice(LocalizationService.Instance["EngineRefreshingToken"]);
                     AppDiagnosticsLogger.LogRetry("Upload", $"HTTP 401 pada PUT segmen, memperbarui token OAuth (percobaan {attempt}/{MaxAttempts})", fileName);
                     continue;
                 }
@@ -1072,8 +1073,8 @@ public sealed class DriveResumableUploadEngine
 
                     int delayMs = ComputeQuotaAwareBackoffMs(attempt, isQuotaLimit);
                     string note = isFinalCommitTail
-                        ? $"Antrean server publik padat, komit akhir otomatis ({attempt}/{MaxAttempts})..."
-                        : $"Jalur API padat, mencoba ulang ({attempt}/{MaxAttempts})...";
+                        ? LocalizationService.Instance.Format("EngineCommitBusyRetryFormat", attempt, MaxAttempts)
+                        : LocalizationService.Instance.Format("EngineApiBusyRetryFormat", attempt, MaxAttempts);
 
                     // Log every 1st, 5th, 10th... quota retry to avoid flooding disk I/O with identical JSON blocks
                     if (attempt == 1 || attempt % 5 == 0)
@@ -1104,12 +1105,12 @@ public sealed class DriveResumableUploadEngine
                     $"Gangguan jaringan sementara ({httpEx.Message}), mencoba ulang ({attempt}/{MaxAttempts}) setelah {delayMs}ms",
                     fileName,
                     httpEx.ToString());
-                onRetryNotice($"Koneksi sempat terputus, melanjutkan otomatis ({attempt}/{MaxAttempts})...");
+                onRetryNotice(LocalizationService.Instance.Format("EngineNetReconnectRetryFormat", attempt, MaxAttempts));
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
             }
         }
 
-        const string exhaustedMsg = "Batas percobaan komit terlampaui karena antrean kuota project publik Rclone sedang sangat padat. Gunakan OAuth Kustom (credentials.json pribadi) untuk jalur tanpa antrean.";
+        string exhaustedMsg = LocalizationService.Instance["EngineQuotaExhaustedError"];
         AppDiagnosticsLogger.LogError("Upload", exhaustedMsg, fileName);
         throw new DriveUploadException(exhaustedMsg, 429, exhaustedMsg);
     }
@@ -1223,7 +1224,7 @@ public sealed class DriveResumableUploadEngine
             {
                 resp.Dispose();
                 forceRefresh = true;
-                onRetryNotice?.Invoke("Memperbarui token otorisasi Google Drive...");
+                onRetryNotice?.Invoke(LocalizationService.Instance["EngineRefreshingToken"]);
                 AppDiagnosticsLogger.LogRetry("DriveAPI", $"HTTP 401 pada {operationLabel}, memperbarui token ({attempt}/{MaxAttempts})", fileName);
                 continue;
             }
@@ -1236,7 +1237,7 @@ public sealed class DriveResumableUploadEngine
                 int status = (int)resp.StatusCode;
                 resp.Dispose();
                 int delayMs = ComputeQuotaAwareBackoffMs(attempt, isQuota);
-                onRetryNotice?.Invoke($"Menunggu celah kuota Google Drive ({attempt}/{MaxAttempts})...");
+                onRetryNotice?.Invoke(LocalizationService.Instance.Format("EngineWaitingQuotaSlotFormat", attempt, MaxAttempts));
                 if (attempt == 1 || attempt % 5 == 0)
                 {
                     AppDiagnosticsLogger.LogRetry(

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using SkyVault.Core.Localization;
 
 namespace SkyVault.App.Services;
 
@@ -34,7 +35,7 @@ public sealed class SystemTrayService : IDisposable
     private IntPtr _hIcon;
     private WndProcDelegate? _wndProcRef;
     private bool _added;
-    private string _statusLine = "SkyVault Siap";
+    private string _statusLine = string.Empty;
     private string _lastAppliedTip = string.Empty;
     private long _lastTipUpdateTick;
     private int _trayUpdateQueued;
@@ -164,12 +165,14 @@ public sealed class SystemTrayService : IDisposable
 
         try
         {
-            AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, _statusLine);
+            var loc = LocalizationService.Instance;
+            string effectiveStatus = string.IsNullOrWhiteSpace(_statusLine) ? loc["TrayReady"] : _statusLine;
+            AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, effectiveStatus);
             AppendMenuW(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenuW(hMenu, MF_STRING, CmdOpen, "Buka Galeri SkyVault");
-            AppendMenuW(hMenu, MF_STRING, CmdTogglePause, _isQueuePaused ? "Lanjutkan Sinkronisasi" : "Jeda Sementara Sinkronisasi");
+            AppendMenuW(hMenu, MF_STRING, CmdOpen, loc["TrayOpenGallery"]);
+            AppendMenuW(hMenu, MF_STRING, CmdTogglePause, _isQueuePaused ? loc["TrayResumeSync"] : loc["TrayPauseSync"]);
             AppendMenuW(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenuW(hMenu, MF_STRING, CmdExit, "Keluar Sepenuhnya");
+            AppendMenuW(hMenu, MF_STRING, CmdExit, loc["TrayExitFull"]);
 
             GetCursorPos(out var pt);
             SetForegroundWindow(_messageHwnd);

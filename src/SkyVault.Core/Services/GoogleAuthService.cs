@@ -6,6 +6,7 @@ using Google.Apis.Drive.v3;
 using Google.Apis.Services;
 using Google.Apis.Util.Store;
 using SkyVault.Core.Data;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
@@ -37,7 +38,11 @@ public sealed class GoogleAuthService
     {
         if (string.IsNullOrWhiteSpace(sourceJsonFilePath) || !File.Exists(sourceJsonFilePath))
         {
-            throw new FileNotFoundException("File credentials.json tidak ditemukan.", sourceJsonFilePath);
+            throw new FileNotFoundException(
+                LocalizationService.Instance.IsIndonesian
+                    ? "File credentials.json tidak ditemukan."
+                    : "credentials.json file was not found.",
+                sourceJsonFilePath);
         }
 
         string rawJson = await File.ReadAllTextAsync(sourceJsonFilePath, cancellationToken);
@@ -50,7 +55,10 @@ public sealed class GoogleAuthService
         var secrets = GoogleClientSecrets.FromStream(ms).Secrets;
         if (string.IsNullOrWhiteSpace(secrets?.ClientId) || string.IsNullOrWhiteSpace(secrets.ClientSecret))
         {
-            throw new InvalidOperationException("Format credentials.json tidak valid: ClientId atau ClientSecret kosong.");
+            throw new InvalidOperationException(
+                LocalizationService.Instance.IsIndonesian
+                    ? "Format credentials.json tidak valid: ClientId atau ClientSecret kosong."
+                    : "Invalid credentials.json format: ClientId or ClientSecret is empty.");
         }
 
         byte[] plainBytes = Encoding.UTF8.GetBytes(rawJson);
@@ -63,7 +71,10 @@ public sealed class GoogleAuthService
     {
         if (!File.Exists(_encryptedCredentialsPath))
         {
-            throw new InvalidOperationException("Kredensial OAuth belum dikonfigurasi. Jalankan Wizard Setup Kredensial terlebih dahulu.");
+            throw new InvalidOperationException(
+                LocalizationService.Instance.IsIndonesian
+                    ? "Kredensial OAuth belum dikonfigurasi. Jalankan Wizard Setup Kredensial terlebih dahulu."
+                    : "OAuth credentials are not configured yet. Please run the OAuth Credentials Setup Wizard first.");
         }
 
         byte[] encrypted = File.ReadAllBytes(_encryptedCredentialsPath);

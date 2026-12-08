@@ -96,7 +96,7 @@ public sealed partial class DriveExplorerPage : Page
     {
         if (_selectedAccount is null) return;
 
-        SetBusy(true, $"Memuat isi folder /{(string.IsNullOrEmpty(_currentRelPath) ? "" : _currentRelPath)}...");
+        SetBusy(true, ViewModel.Loc.Format("ExplorerLoadingFolderFormat", string.IsNullOrEmpty(_currentRelPath) ? "" : _currentRelPath));
         try
         {
             var acc = _selectedAccount;
@@ -113,7 +113,7 @@ public sealed partial class DriveExplorerPage : Page
         }
         catch (Exception ex)
         {
-            ViewModel.RaiseToast($"Gagal memuat folder Google Drive: {ex.Message}");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ExplorerLoadErrorFormat", ex.Message));
         }
         finally
         {
@@ -190,21 +190,21 @@ public sealed partial class DriveExplorerPage : Page
     {
         if (_selectedAccount is null) return;
 
-        var box = new TextBox { PlaceholderText = "Nama folder baru..." };
+        var box = new TextBox { PlaceholderText = ViewModel.Loc["ExplorerNewFolderPlaceholder"] };
         var dlg = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "Buat Folder Baru di Google Drive",
+            Title = ViewModel.Loc["ExplorerNewFolderTitle"],
             Content = box,
-            PrimaryButtonText = "Buat Folder",
-            CloseButtonText = "Batal",
+            PrimaryButtonText = ViewModel.Loc["ExplorerNewFolderPrimary"],
+            CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
 
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Text))
         {
             string name = box.Text.Trim();
-            SetBusy(true, $"Membuat folder '{name}'...");
+            SetBusy(true, ViewModel.Loc.Format("ExplorerCreatingFolderFormat", name));
             try
             {
                 var acc = _selectedAccount;
@@ -229,7 +229,7 @@ public sealed partial class DriveExplorerPage : Page
         if (_selectedAccount is null || App.MainAppWindow is null) return;
 
         IntPtr hwnd = WindowNative.GetWindowHandle(App.MainAppWindow);
-        string? localFile = NativeFileDialogs.PickAnyFile(hwnd, "Pilih File untuk Di-upload ke Folder Ini");
+        string? localFile = NativeFileDialogs.PickAnyFile(hwnd, ViewModel.Loc["ExplorerPickUploadFileTitle"]);
         if (string.IsNullOrWhiteSpace(localFile) || !File.Exists(localFile)) return;
 
         var acc = _selectedAccount;
@@ -237,14 +237,20 @@ public sealed partial class DriveExplorerPage : Page
         string fileName = Path.GetFileName(localFile);
         long totalBytes = new FileInfo(localFile).Length;
 
-        SetBusy(true, $"Meng-upload {fileName} (0%)...");
+        SetBusy(true, ViewModel.Loc.Format("ExplorerUploadingInitFormat", fileName));
         try
         {
             var progress = new Progress<(long Bytes, double Speed)>(p =>
             {
                 double pct = totalBytes > 0 ? (p.Bytes * 100.0) / totalBytes : 0;
                 string spd = p.Speed > 1 ? $" @ {UnifiedFootageItem.FormatBytes((long)p.Speed)}/s" : "";
-                ExplorerBusyText.Text = $"Meng-upload {fileName}: {pct:0}% ({UnifiedFootageItem.FormatBytes(p.Bytes)} / {UnifiedFootageItem.FormatBytes(totalBytes)}){spd}";
+                ExplorerBusyText.Text = ViewModel.Loc.Format(
+                    "ExplorerUploadingProgressFormat",
+                    fileName,
+                    pct,
+                    UnifiedFootageItem.FormatBytes(p.Bytes),
+                    UnifiedFootageItem.FormatBytes(totalBytes),
+                    spd);
             });
 
             if (acc.IsRcloneProvider)
@@ -283,11 +289,11 @@ public sealed partial class DriveExplorerPage : Page
                 ViewModel.RunOnUi(RefreshAccountComboLabels);
                 await ViewModel.ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
             });
-            ViewModel.RaiseToast($"{fileName} berhasil di-upload ke /{targetFolder}.");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ExplorerUploadDoneToastFormat", fileName, targetFolder));
         }
         catch (Exception ex)
         {
-            ViewModel.RaiseToast($"Upload gagal: {ex.Message}");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ExplorerUploadFailToastFormat", ex.Message));
         }
         finally
         {
@@ -300,28 +306,32 @@ public sealed partial class DriveExplorerPage : Page
         if (_selectedAccount is null || FilesListView.SelectedItem is not DriveExplorerItem item || App.MainAppWindow is null) return;
 
         IntPtr hwnd = WindowNative.GetWindowHandle(App.MainAppWindow);
-        string? destFolder = NativeFileDialogs.PickFolder(hwnd, $"Pilih Folder Tujuan Unduh ({item.Name})");
+        string? destFolder = NativeFileDialogs.PickFolder(hwnd, ViewModel.Loc.Format("ExplorerPickDownloadFolderFormat", item.Name));
         if (string.IsNullOrWhiteSpace(destFolder)) return;
 
         var acc = _selectedAccount;
-        SetBusy(true, $"Mengunduh {item.Name}...");
+        SetBusy(true, ViewModel.Loc.Format("ExplorerDownloadingInitFormat", item.Name));
         try
         {
             var progress = new Progress<(long Bytes, double Speed)>(p =>
             {
                 string spd = p.Speed > 1 ? $" @ {UnifiedFootageItem.FormatBytes((long)p.Speed)}/s" : "";
-                ExplorerBusyText.Text = $"Mengunduh {item.Name}: {UnifiedFootageItem.FormatBytes(p.Bytes)}{spd}";
+                ExplorerBusyText.Text = ViewModel.Loc.Format(
+                    "ExplorerDownloadingProgressFormat",
+                    item.Name,
+                    UnifiedFootageItem.FormatBytes(p.Bytes),
+                    spd);
             });
 
             await Task.Run(() => acc.IsRcloneProvider
                 ? ViewModel.RcloneService.DownloadEntryToLocalFolderAsync(acc, item, destFolder, progress)
                 : ViewModel.DriveSyncService.DownloadFileByIdAsync(acc.AccountId, item.Id, Path.Combine(destFolder, item.Name)));
 
-            ViewModel.RaiseToast($"Berhasil mengunduh {item.Name} ke {destFolder}");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ExplorerDownloadDoneToastFormat", item.Name, destFolder));
         }
         catch (Exception ex)
         {
-            ViewModel.RaiseToast($"Gagal mengunduh: {ex.Message}");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ExplorerDownloadFailToastFormat", ex.Message));
         }
         finally
         {
@@ -337,10 +347,10 @@ public sealed partial class DriveExplorerPage : Page
         var dlg = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "Ganti Nama di Google Drive",
+            Title = ViewModel.Loc["ExplorerRenameTitle"],
             Content = box,
-            PrimaryButtonText = "Simpan Nama",
-            CloseButtonText = "Batal",
+            PrimaryButtonText = ViewModel.Loc["ExplorerRenamePrimary"],
+            CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
 
@@ -349,7 +359,7 @@ public sealed partial class DriveExplorerPage : Page
             !string.Equals(box.Text.Trim(), item.Name, StringComparison.Ordinal))
         {
             string newName = box.Text.Trim();
-            SetBusy(true, $"Mengganti nama ke '{newName}'...");
+            SetBusy(true, ViewModel.Loc.Format("ExplorerRenamingFormat", newName));
             try
             {
                 var acc = _selectedAccount;
@@ -376,17 +386,17 @@ public sealed partial class DriveExplorerPage : Page
         var dlg = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "Konfirmasi Hapus dari Google Drive",
-            Content = $"Yakin ingin menghapus '{item.Name}' dari akun {_selectedAccount.Email}?",
-            PrimaryButtonText = "Hapus dari Drive",
-            CloseButtonText = "Batal",
+            Title = ViewModel.Loc["ExplorerDeleteTitle"],
+            Content = ViewModel.Loc.Format("ExplorerDeleteBodyFormat", item.Name, _selectedAccount.Email),
+            PrimaryButtonText = ViewModel.Loc["ExplorerDeletePrimary"],
+            CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Close
         };
 
         if (await dlg.ShowAsync() == ContentDialogResult.Primary)
         {
             var acc = _selectedAccount;
-            SetBusy(true, $"Menghapus '{item.Name}'...");
+            SetBusy(true, ViewModel.Loc.Format("ExplorerDeletingFormat", item.Name));
             try
             {
                 await Task.Run(() => acc.IsRcloneProvider
@@ -401,7 +411,7 @@ public sealed partial class DriveExplorerPage : Page
                     await ViewModel.SyncCloudIndexForAccountAsync(acc).ConfigureAwait(false);
                     await ViewModel.ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
                 });
-                ViewModel.RaiseToast($"'{item.Name}' dihapus dari Google Drive.");
+                ViewModel.RaiseToast(ViewModel.Loc.Format("ExplorerDeletedToastFormat", item.Name));
             }
             catch (Exception ex)
             {

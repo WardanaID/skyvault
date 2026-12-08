@@ -1,4 +1,5 @@
 using System.Text;
+using SkyVault.Core.Localization;
 
 namespace SkyVault.Core.Services;
 
@@ -205,7 +206,7 @@ public static class AppDiagnosticsLogger
 
         if (list.Count == 0)
         {
-            sb.AppendLine("(Belum ada catatan error atau retry pada sesi ini.)");
+            sb.AppendLine(LocalizationService.Instance["DiagNoEntriesInSession"]);
             return sb.ToString();
         }
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
@@ -130,7 +131,7 @@ public sealed class FootageCopyService
                             totalCount,
                             item.FileName,
                             IsCloudDownload: false,
-                            StageMessage: "File sumber sudah berada di direktori tujuan",
+                            StageMessage: LocalizationService.Instance["CopySvcAlreadyAtDest"],
                             ItemBytesProcessed: actualLength,
                             ItemTotalBytes: actualLength,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, completedBatchBytes),
@@ -192,7 +193,7 @@ public sealed class FootageCopyService
                             totalCount,
                             item.FileName,
                             IsCloudDownload: false,
-                            StageMessage: "Salinan identik (MD5 cocok) sudah ada di tujuan",
+                            StageMessage: LocalizationService.Instance["CopySvcIdenticalAtDest"],
                             ItemBytesProcessed: actualLength,
                             ItemTotalBytes: actualLength,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, completedBatchBytes),
@@ -215,7 +216,7 @@ public sealed class FootageCopyService
                         totalCount,
                         item.FileName,
                         IsCloudDownload: false,
-                        StageMessage: "Menyalin file lokal ke direktori tujuan...",
+                        StageMessage: LocalizationService.Instance["CopySvcCopyingLocal"],
                         ItemBytesProcessed: 0,
                         ItemTotalBytes: actualLength,
                         BatchBytesProcessed: completedBatchBytes,
@@ -233,7 +234,7 @@ public sealed class FootageCopyService
                             totalCount,
                             item.FileName,
                             IsCloudDownload: false,
-                            StageMessage: "Menyalin file ke direktori tujuan...",
+                            StageMessage: LocalizationService.Instance["CopySvcCopyingFile"],
                             ItemBytesProcessed: p.BytesCopied,
                             ItemTotalBytes: p.TotalBytes,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, baseBatch + p.BytesCopied),
@@ -281,7 +282,7 @@ public sealed class FootageCopyService
                     // Cloud-Only item: Download from Google Drive to temp .part file and place into destination!
                     var account = accountResolver(item)
                                   ?? throw new InvalidOperationException(
-                                      $"Akun Google Drive untuk '{item.FileName}' tidak ditemukan atau belum terhubung.");
+                                      LocalizationService.Instance.Format("CopySvcAccountMissingFormat", item.FileName));
 
                     string expectedCloudMd5 = !string.IsNullOrWhiteSpace(item.CloudMd5Checksum)
                         ? item.CloudMd5Checksum!
@@ -314,7 +315,7 @@ public sealed class FootageCopyService
                             totalCount,
                             item.FileName,
                             IsCloudDownload: true,
-                            StageMessage: "Salinan identik (MD5 cocok) sudah ada di tujuan",
+                            StageMessage: LocalizationService.Instance["CopySvcIdenticalAtDest"],
                             ItemBytesProcessed: itemExpectedSize,
                             ItemTotalBytes: itemExpectedSize,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, completedBatchBytes),
@@ -340,7 +341,7 @@ public sealed class FootageCopyService
                         totalCount,
                         item.FileName,
                         IsCloudDownload: true,
-                        StageMessage: $"Mengunduh dari Google Drive ({account.Email})...",
+                        StageMessage: LocalizationService.Instance.Format("CopySvcDownloadingFromDriveFormat", account.Email),
                         ItemBytesProcessed: 0,
                         ItemTotalBytes: itemExpectedSize,
                         BatchBytesProcessed: baseBatch,
@@ -361,7 +362,7 @@ public sealed class FootageCopyService
                                     totalCount,
                                     item.FileName,
                                     IsCloudDownload: true,
-                                    StageMessage: $"Mengunduh dari Google Drive ({account.Email})...",
+                                    StageMessage: LocalizationService.Instance.Format("CopySvcDownloadingFromDriveFormat", account.Email),
                                     ItemBytesProcessed: dl.BytesTransferred,
                                     ItemTotalBytes: dl.TotalBytes,
                                     BatchBytesProcessed: Math.Min(effectiveBatchTotal, baseBatch + dl.BytesTransferred),
@@ -375,7 +376,7 @@ public sealed class FootageCopyService
                             totalCount,
                             item.FileName,
                             IsCloudDownload: true,
-                            StageMessage: "Menyimpan hasil unduhan ke direktori tujuan...",
+                            StageMessage: LocalizationService.Instance["CopySvcSavingDownload"],
                             ItemBytesProcessed: itemExpectedSize,
                             ItemTotalBytes: itemExpectedSize,
                             BatchBytesProcessed: Math.Min(batchTotalBytes, baseBatch + itemExpectedSize),
@@ -413,7 +414,7 @@ public sealed class FootageCopyService
                 }
                 else
                 {
-                    errors.Add((item.FileName, "Sumber file lokal maupun Google Drive tidak ditemukan."));
+                    errors.Add((item.FileName, LocalizationService.Instance["CopySvcNoSourceFound"]));
                 }
             }
             catch (OperationCanceledException)

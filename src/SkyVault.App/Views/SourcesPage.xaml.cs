@@ -50,7 +50,7 @@ public sealed partial class SourcesPage : Page
 
     private async void OnChangeStagingFolderClicked(object sender, RoutedEventArgs e)
     {
-        var folder = PickFolderInstant("Pilih Folder Buffer Staging PC");
+        var folder = PickFolderInstant(ViewModel.Loc["PickStagingFolderTitle"]);
         if (string.IsNullOrWhiteSpace(folder)) return;
 
         ViewModel.Settings.StagingFolderPath = folder;
@@ -67,7 +67,7 @@ public sealed partial class SourcesPage : Page
 
     private async void OnAddWatchedFolderClicked(object sender, RoutedEventArgs e)
     {
-        var folder = PickFolderInstant("Pilih Folder Footage Drone Lokal");
+        var folder = PickFolderInstant(ViewModel.Loc["PickLocalFootageFolderTitle"]);
         if (string.IsNullOrWhiteSpace(folder)) return;
 
         await Task.Run(() => ViewModel.Database.AddWatchedFolderAsync(folder));

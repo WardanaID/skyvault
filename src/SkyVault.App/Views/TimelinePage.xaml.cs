@@ -35,6 +35,8 @@ public sealed partial class TimelinePage : Page
         Unloaded += OnPageUnloaded;
     }
 
+    private bool _suppressFilterEvents;
+
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         if (App.MainAppWindow is not null)
@@ -45,8 +47,11 @@ public sealed partial class TimelinePage : Page
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        ViewModel.Loc.PropertyChanged -= OnLocalizationPropertyChanged;
+        ViewModel.Loc.PropertyChanged += OnLocalizationPropertyChanged;
         CompositionMotionHelper.SyncFloatingImmediate(FloatingSelectionBar, ViewModel.HasSelection);
 
+        RefreshMediaTypeComboLabels();
         PopulateAccountFilterDropdown();
     }
 
@@ -57,7 +62,42 @@ public sealed partial class TimelinePage : Page
             App.MainAppWindow.Activated -= OnHostWindowActivated;
         }
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        ViewModel.Loc.PropertyChanged -= OnLocalizationPropertyChanged;
         StopActiveHoverPreview();
+    }
+
+    private void OnLocalizationPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        ViewModel.RunOnUi(() =>
+        {
+            RefreshMediaTypeComboLabels();
+            PopulateAccountFilterDropdown();
+        });
+    }
+
+    private void RefreshMediaTypeComboLabels()
+    {
+        _suppressFilterEvents = true;
+        try
+        {
+            int savedIdx = ViewModel.MediaFilter switch
+            {
+                MediaFilterMode.VideosOnly => 1,
+                MediaFilterMode.PhotosAndRawOnly => 2,
+                _ => 0
+            };
+
+            MediaAllItem.Content = ViewModel.Loc.MediaAll;
+            MediaVideoItem.Content = ViewModel.Loc.MediaVideo;
+            MediaPhotoItem.Content = ViewModel.Loc.MediaPhoto;
+
+            MediaTypeCombo.SelectedIndex = -1;
+            MediaTypeCombo.SelectedIndex = savedIdx;
+        }
+        finally
+        {
+            _suppressFilterEvents = false;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -88,13 +128,30 @@ public sealed partial class TimelinePage : Page
 
     private void PopulateAccountFilterDropdown()
     {
-        AccountFilterCombo.Items.Clear();
-        AccountFilterCombo.Items.Add(new ComboBoxItem { Content = ViewModel.Loc["AccountAll"], Tag = "" });
-        foreach (var acc in ViewModel.Accounts)
+        _suppressFilterEvents = true;
+        try
         {
-            AccountFilterCombo.Items.Add(new ComboBoxItem { Content = acc.Email, Tag = acc.AccountId });
+            string? currentAccId = ViewModel.AccountFilterId;
+            AccountFilterCombo.Items.Clear();
+            AccountFilterCombo.Items.Add(new ComboBoxItem { Content = ViewModel.Loc.AccountAll, Tag = "" });
+
+            int selectedIdx = 0;
+            for (int i = 0; i < ViewModel.Accounts.Count; i++)
+            {
+                var acc = ViewModel.Accounts[i];
+                AccountFilterCombo.Items.Add(new ComboBoxItem { Content = acc.Email, Tag = acc.AccountId });
+                if (!string.IsNullOrWhiteSpace(currentAccId) &&
+                    string.Equals(acc.AccountId, currentAccId, StringComparison.Ordinal))
+                {
+                    selectedIdx = i + 1;
+                }
+            }
+            AccountFilterCombo.SelectedIndex = selectedIdx;
         }
-        AccountFilterCombo.SelectedIndex = 0;
+        finally
+        {
+            _suppressFilterEvents = false;
+        }
     }
 
     private void OnStatusFilterChecked(object sender, RoutedEventArgs e)
@@ -112,7 +169,7 @@ public sealed partial class TimelinePage : Page
 
     private void OnMediaTypeSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isPageConstructed || MediaTypeCombo is null) return;
+        if (!_isPageConstructed || _suppressFilterEvents || MediaTypeCombo is null) return;
         StopActiveHoverPreview();
         ViewModel.MediaFilter = MediaTypeCombo.SelectedIndex switch
         {
@@ -124,7 +181,7 @@ public sealed partial class TimelinePage : Page
 
     private void OnAccountFilterSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isPageConstructed) return;
+        if (!_isPageConstructed || _suppressFilterEvents) return;
         if (AccountFilterCombo?.SelectedItem is ComboBoxItem cbi && cbi.Tag is string accountId)
         {
             StopActiveHoverPreview();
@@ -328,7 +385,7 @@ public sealed partial class TimelinePage : Page
     {
         if (App.MainAppWindow is null) return;
         IntPtr hwnd = WindowNative.GetWindowHandle(App.MainAppWindow);
-        string? folder = NativeFileDialogs.PickFolder(hwnd, "Pilih Folder Footage Drone Lokal");
+        string? folder = NativeFileDialogs.PickFolder(hwnd, ViewModel.Loc["PickLocalFootageFolderTitle"]);
         if (string.IsNullOrWhiteSpace(folder)) return;
 
         await Task.Run(() => ViewModel.Database.AddWatchedFolderAsync(folder));

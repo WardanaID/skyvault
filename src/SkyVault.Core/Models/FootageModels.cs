@@ -334,7 +334,7 @@ public partial class GoogleAccountProfile : ObservableObject
     public string AuthProvider { get; set; } = "Rclone"; // "Rclone" or "CustomOAuth"
 
     public bool IsRcloneProvider => string.Equals(AuthProvider, "Rclone", StringComparison.OrdinalIgnoreCase);
-    public string ProviderBadgeText => IsRcloneProvider ? "1-Klik Terverifikasi" : "OAuth Kustom";
+    public string ProviderBadgeText => SkyVault.Core.Localization.LocalizationService.Instance[IsRcloneProvider ? "ProviderOneClickVerified" : "ProviderCustomOAuth"];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasQuotaLimit))]
@@ -401,6 +401,7 @@ public partial class GoogleAccountProfile : ObservableObject
     public void NotifyLocalizationChanged()
     {
         OnPropertyChanged(nameof(FormattedQuotaSummary));
+        OnPropertyChanged(nameof(ProviderBadgeText));
     }
 
     /// <summary>
@@ -516,8 +517,13 @@ public partial class RemovableDriveSummary : ObservableObject
     private long _pendingBytes;
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(VolumeLabel)
-        ? $"Removable Drive ({DriveRoot})"
+        ? SkyVault.Core.Localization.LocalizationService.Instance.Format("RemovableDriveDefaultFormat", DriveRoot)
         : $"{VolumeLabel} ({DriveRoot})";
+
+    public void NotifyLocalizationChanged()
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+    }
 
     public double UsedPercent => TotalBytes > 0 ? Math.Clamp((UsedBytes * 100.0) / TotalBytes, 0, 100) : 0;
     public string FormattedUsage => $"{UnifiedFootageItem.FormatBytes(UsedBytes)} / {UnifiedFootageItem.FormatBytes(TotalBytes)}";
@@ -729,7 +735,7 @@ public sealed class FreeUpSpacePlan
     public long TotalReclaimableBytes => VerifiedCandidates.Sum(c => c.TotalBytes);
 }
 
-public sealed class WatchedFolderRecord
+public sealed class WatchedFolderRecord : ObservableObject
 {
     public string FolderPath { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
@@ -737,6 +743,18 @@ public sealed class WatchedFolderRecord
     public int TotalClips { get; set; }
     public int SyncedClips { get; set; }
     public int PendingClips { get; set; }
+
+    public string FormattedClipSummary =>
+        SkyVault.Core.Localization.LocalizationService.Instance.Format(
+            "WatchedFolderSummaryFormat",
+            TotalClips,
+            SyncedClips,
+            PendingClips);
+
+    public void NotifyLocalizationChanged()
+    {
+        OnPropertyChanged(nameof(FormattedClipSummary));
+    }
 }
 
 public sealed class DriveExplorerItem
@@ -754,7 +772,7 @@ public sealed class DriveExplorerItem
 
     public string FormattedSize => IsDirectory ? "Folder" : UnifiedFootageItem.FormatBytes(SizeBytes);
     public string FormattedDate => ModifiedLocal > new DateTime(2001, 1, 1)
-        ? ModifiedLocal.ToString("dd MMM yyyy HH:mm")
+        ? ModifiedLocal.ToString("dd MMM yyyy HH:mm", SkyVault.Core.Localization.LocalizationService.Instance.CurrentCulture)
         : "--";
     public string ShortMd5 => string.IsNullOrWhiteSpace(Md5Checksum)
         ? "--"

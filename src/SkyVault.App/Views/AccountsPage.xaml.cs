@@ -20,7 +20,7 @@ public sealed partial class AccountsPage : Page
     {
         OneClickConnectBtn.IsEnabled = false;
         ConnectingBanner.Visibility = Visibility.Visible;
-        ConnectingStatusText.Text = "Membuka browser... Pilih akun Google kamu dan klik Izinkan (Allow).";
+        ConnectingStatusText.Text = ViewModel.Loc["AccountsOpeningBrowser"];
 
         try
         {
@@ -31,7 +31,7 @@ public sealed partial class AccountsPage : Page
             // Immediately dismiss login spinner so UI feels instant!
             ConnectingBanner.Visibility = Visibility.Collapsed;
             OneClickConnectBtn.IsEnabled = true;
-            ViewModel.RaiseToast($"Akun {account.Email} berhasil terhubung! Mengindeks isi Google Drive di latar belakang...");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ToastAccountConnectedIndexingFormat", account.Email));
 
             // Run initial cloud index asynchronously without blocking UI
             _ = Task.Run(async () =>
@@ -41,11 +41,11 @@ public sealed partial class AccountsPage : Page
                     int indexedCount = await ViewModel.SyncCloudIndexForAccountAsync(account).ConfigureAwait(false);
                     await ViewModel.ReloadAccountsAsync().ConfigureAwait(false);
                     await ViewModel.ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
-                    ViewModel.RaiseToast($"Indeks {account.Email} siap ({indexedCount} file terdata).");
+                    ViewModel.RaiseToast(ViewModel.Loc.Format("ToastAccountIndexReadyFormat", account.Email, indexedCount));
                 }
                 catch (Exception syncEx)
                 {
-                    ViewModel.RaiseToast($"Indeks awal {account.Email} tertunda: {syncEx.Message}");
+                    ViewModel.RaiseToast(ViewModel.Loc.Format("ToastAccountIndexDelayedFormat", account.Email, syncEx.Message));
                 }
             });
         }
@@ -53,7 +53,7 @@ public sealed partial class AccountsPage : Page
         {
             ConnectingBanner.Visibility = Visibility.Collapsed;
             OneClickConnectBtn.IsEnabled = true;
-            ViewModel.RaiseToast($"Login 1-Klik dibatalkan atau gagal: {ex.Message}");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ToastOneClickLoginFailedFormat", ex.Message));
         }
     }
 
@@ -69,7 +69,7 @@ public sealed partial class AccountsPage : Page
         {
             await Task.Run(() => ViewModel.Database.SetActiveAccountAsync(acc.AccountId));
             await ViewModel.ReloadAccountsAsync();
-            ViewModel.RaiseToast($"{acc.Email} ditetapkan sebagai target upload aktif.");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ToastActiveAccountSetFormat", acc.Email));
         }
     }
 
@@ -79,7 +79,7 @@ public sealed partial class AccountsPage : Page
 
         btn.IsEnabled = false;
         ConnectingBanner.Visibility = Visibility.Visible;
-        ConnectingStatusText.Text = $"Menyinkronkan indeks MD5 dari {acc.Email}...";
+        ConnectingStatusText.Text = ViewModel.Loc.Format("AccountsSyncingIndexFormat", acc.Email);
 
         try
         {
@@ -87,11 +87,11 @@ public sealed partial class AccountsPage : Page
             int count = await Task.Run(() => ViewModel.SyncCloudIndexForAccountAsync(acc, progress));
             await ViewModel.ReloadAccountsAsync();
             _ = Task.Run(ViewModel.ScanAllSourcesAndRebuildTimelineAsync);
-            ViewModel.RaiseToast($"Sinkronisasi selesai: {count} file terindeks dari {acc.Email}.");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ToastIndexSyncDoneFormat", count, acc.Email));
         }
         catch (Exception ex)
         {
-            ViewModel.RaiseToast($"Sinkronisasi indeks gagal: {ex.Message}");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ToastIndexSyncFailedFormat", ex.Message));
         }
         finally
         {
@@ -107,16 +107,16 @@ public sealed partial class AccountsPage : Page
         var input = new TextBox
         {
             Text = acc.RootFolderName,
-            PlaceholderText = "Misal: SkyVault Drone Footage"
+            PlaceholderText = ViewModel.Loc["AccountsChangeRootPlaceholder"]
         };
 
         var dlg = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "Ubah Folder Utama Drone di Google Drive",
+            Title = ViewModel.Loc["AccountsChangeRootTitle"],
             Content = input,
-            PrimaryButtonText = "Simpan & Sinkronkan",
-            CloseButtonText = "Batal",
+            PrimaryButtonText = ViewModel.Loc["AccountsChangeRootPrimary"],
+            CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
 
@@ -138,15 +138,15 @@ public sealed partial class AccountsPage : Page
                 }
 
                 await Task.Run(() => ViewModel.Database.UpsertAccountAsync(acc));
-                ConnectingStatusText.Text = $"Mengindeks /{folderName} pada {acc.Email}...";
+                ConnectingStatusText.Text = ViewModel.Loc.Format("AccountsIndexingFolderFormat", folderName, acc.Email);
                 await Task.Run(() => ViewModel.SyncCloudIndexForAccountAsync(acc));
                 await ViewModel.ReloadAccountsAsync();
                 _ = Task.Run(ViewModel.ScanAllSourcesAndRebuildTimelineAsync);
-                ViewModel.RaiseToast($"Folder utama diubah ke /{folderName}.");
+                ViewModel.RaiseToast(ViewModel.Loc.Format("ToastRootFolderChangedFormat", folderName));
             }
             catch (Exception ex)
             {
-                ViewModel.RaiseToast($"Gagal mengatur folder utama: {ex.Message}");
+                ViewModel.RaiseToast(ViewModel.Loc.Format("ToastRootFolderFailedFormat", ex.Message));
             }
             finally
             {
@@ -169,7 +169,7 @@ public sealed partial class AccountsPage : Page
             });
             await ViewModel.ReloadAccountsAsync();
             _ = Task.Run(ViewModel.ScanAllSourcesAndRebuildTimelineAsync);
-            ViewModel.RaiseToast($"Akun {acc.Email} dilepaskan dari SkyVault.");
+            ViewModel.RaiseToast(ViewModel.Loc.Format("ToastAccountDisconnectedFormat", acc.Email));
         }
     }
 }

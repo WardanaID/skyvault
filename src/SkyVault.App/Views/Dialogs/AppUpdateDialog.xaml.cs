@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SkyVault.App.ViewModels;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 using SkyVault.Core.Services;
 
@@ -20,21 +21,28 @@ public sealed partial class AppUpdateDialog : ContentDialog
         _release = release;
         InitializeComponent();
 
+        var loc = LocalizationService.Instance;
+        Title = loc["UpdateDlgTitle"];
+        ReleaseNotesLabelText.Text = loc["UpdateDlgReleaseNotesLabel"];
+        ActiveUploadWarnText.Text = loc["UpdateDlgActiveTransferWarn"];
+        InstallNowBtnText.Text = loc["UpdateDlgInstallBtn"];
+        CancelOrLaterBtn.Content = loc["UpdateDlgLaterBtn"];
+
         ReleaseHeadlineText.Text = string.IsNullOrWhiteSpace(release.ReleaseTitle)
             ? $"SkyVault v{release.LatestVersion}"
             : release.ReleaseTitle;
 
         string pubDate = release.PublishedAtUtc.HasValue
-            ? $"  |  Dirilis {release.PublishedAtUtc.Value.ToLocalTime():dd MMM yyyy}"
+            ? loc.Format("UpdateDlgPublishedPrefixFormat", release.PublishedAtUtc.Value.ToLocalTime().ToString("dd MMM yyyy", loc.CurrentCulture))
             : string.Empty;
 
-        VersionTransitionText.Text = $"Terpasang: v{release.CurrentVersion}  ->  Terbaru: v{release.LatestVersion}{pubDate}";
+        VersionTransitionText.Text = loc.Format("UpdateDlgVersionTransitionFormat", release.CurrentVersion, release.LatestVersion, pubDate);
         SizeBadgeText.Text = release.InstallerSizeBytes > 0
             ? UnifiedFootageItem.FormatBytes(release.InstallerSizeBytes)
             : "SHA-256 Verified";
 
         ReleaseNotesText.Text = string.IsNullOrWhiteSpace(release.ReleaseNotes)
-            ? "Peningkatan stabilitas, optimasi performa sinkronisasi Google Drive, dan perbaikan antarmuka."
+            ? loc["UpdateDlgDefaultNotes"]
             : release.ReleaseNotes.Trim();
 
         ActiveUploadWarnBanner.Visibility = viewModel.HasActiveTransfers
@@ -43,10 +51,10 @@ public sealed partial class AppUpdateDialog : ContentDialog
 
         if (string.IsNullOrWhiteSpace(release.InstallerDownloadUrl))
         {
-            InstallNowBtnText.Text = "Unduh dari Halaman Rilis";
+            InstallNowBtnText.Text = loc["UpdateDlgDownloadFromReleaseBtn"];
         }
 
-        Closing += (_, e) =>
+        Closing += (_, _) =>
         {
             if (_isDownloading)
             {
@@ -66,13 +74,14 @@ public sealed partial class AppUpdateDialog : ContentDialog
             return;
         }
 
+        var loc = LocalizationService.Instance;
         _isDownloading = true;
         _downloadCts = new CancellationTokenSource();
         UpdateErrorText.Visibility = Visibility.Collapsed;
         ProgressContainer.Visibility = Visibility.Visible;
         InstallNowBtn.IsEnabled = false;
         OpenWebReleaseBtn.IsEnabled = false;
-        CancelOrLaterBtn.Content = "Batalkan";
+        CancelOrLaterBtn.Content = loc.Cancel;
 
         var progress = new Progress<UpdateDownloadProgress>(snap =>
         {
@@ -85,7 +94,7 @@ public sealed partial class AppUpdateDialog : ContentDialog
                     DownloadProgressBar.Value = snap.Percent;
                 }
                 DownloadSpeedText.Text = snap.SpeedBytesPerSec > 1024
-                    ? $"{UnifiedFootageItem.FormatBytes((long)snap.SpeedBytesPerSec)}/dtk ({snap.Percent:0}%)"
+                    ? $"{UnifiedFootageItem.FormatBytes((long)snap.SpeedBytesPerSec)}/s ({snap.Percent:0}%)"
                     : $"{snap.Percent:0}%";
             });
         });
@@ -96,7 +105,7 @@ public sealed partial class AppUpdateDialog : ContentDialog
                 () => _viewModel.UpdateService.DownloadAndVerifyInstallerAsync(_release, progress, _downloadCts.Token),
                 _downloadCts.Token);
 
-            DownloadStageText.Text = "Memulai pemasangan otomatis & membuka ulang SkyVault...";
+            DownloadStageText.Text = loc["UpdateDlgApplying"];
             DownloadProgressBar.IsIndeterminate = true;
             await Task.Delay(350);
 
@@ -116,17 +125,17 @@ public sealed partial class AppUpdateDialog : ContentDialog
             ProgressContainer.Visibility = Visibility.Collapsed;
             InstallNowBtn.IsEnabled = true;
             OpenWebReleaseBtn.IsEnabled = true;
-            CancelOrLaterBtn.Content = "Nanti Saja";
+            CancelOrLaterBtn.Content = loc["UpdateDlgLaterBtn"];
             _isDownloading = false;
         }
         catch (Exception ex)
         {
             ProgressContainer.Visibility = Visibility.Collapsed;
-            UpdateErrorText.Text = $"Pembaruan gagal: {ex.Message}";
+            UpdateErrorText.Text = loc.Format("UpdateDlgFailedFormat", ex.Message);
             UpdateErrorText.Visibility = Visibility.Visible;
             InstallNowBtn.IsEnabled = true;
             OpenWebReleaseBtn.IsEnabled = true;
-            CancelOrLaterBtn.Content = "Tutup";
+            CancelOrLaterBtn.Content = loc.Close;
             _isDownloading = false;
         }
     }

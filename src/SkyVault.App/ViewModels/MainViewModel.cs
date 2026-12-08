@@ -61,6 +61,9 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ActiveAccountQuotaBarVisibility))]
     [NotifyPropertyChangedFor(nameof(ActiveAccountCompactInitials))]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountPillText))]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountDisplayEmail))]
+    [NotifyPropertyChangedFor(nameof(ActiveAccountQuotaDisplay))]
     [NotifyPropertyChangedFor(nameof(ActiveAccountTooltipText))]
     private GoogleAccountProfile? _activeTargetAccount;
 
@@ -72,10 +75,19 @@ public sealed partial class MainViewModel : ObservableObject
     public string ActiveAccountCompactInitials =>
         ActiveTargetAccount?.Initials ?? "G";
 
+    public string ActiveAccountPillText =>
+        ActiveTargetAccount is { Email.Length: > 0 } acc ? acc.Email : Loc["NoDriveAccountShort"];
+
+    public string ActiveAccountDisplayEmail =>
+        ActiveTargetAccount is { Email.Length: > 0 } acc ? acc.Email : Loc["ConnectGoogleDrive"];
+
+    public string ActiveAccountQuotaDisplay =>
+        ActiveTargetAccount is { } acc ? acc.FormattedQuotaSummary : Loc.Format("QuotaUsedOnly", "0 B");
+
     public string ActiveAccountTooltipText =>
         ActiveTargetAccount is { } acc
             ? $"{Loc.ActiveUploadTarget}: {acc.Email}\n{acc.FormattedQuotaSummary}\n{Loc["StagingBuffer"]}: {StagingSummaryText}"
-            : $"{Loc.ActiveUploadTarget}: Hubungkan Google Drive\n{Loc["StagingBuffer"]}: {StagingSummaryText}";
+            : $"{Loc.ActiveUploadTarget}: {Loc["ConnectGoogleDrive"]}\n{Loc["StagingBuffer"]}: {StagingSummaryText}";
 
     [ObservableProperty]
     private RemovableDriveSummary? _primarySdCard;
@@ -149,7 +161,7 @@ public sealed partial class MainViewModel : ObservableObject
     private double _overallQueueProgress;
 
     [ObservableProperty]
-    private string _overallQueueSummary = "Tidak ada antrean aktif";
+    private string _overallQueueSummary = LocalizationService.Instance["NoActiveQueue"];
 
     [ObservableProperty]
     private string _etaText = "--";
@@ -159,7 +171,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ActiveAccountTooltipText))]
-    private string _stagingSummaryText = "0 file (0 B)";
+    private string _stagingSummaryText = LocalizationService.Instance.FormatFileCountAndBytes(0, 0, "0 B");
 
     // Floating Always-On-Top Bottom-Right Upload Progress Card state
     [ObservableProperty]
@@ -179,7 +191,7 @@ public sealed partial class MainViewModel : ObservableObject
         (IsUploadWidgetVisible && IsUploadWidgetMinimized) ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
-    private string _uploadWidgetHeaderText = "Sinkronisasi Cloud";
+    private string _uploadWidgetHeaderText = LocalizationService.Instance["UploadWidgetDefaultHeader"];
 
     [ObservableProperty]
     private string _currentUploadingFileName = "--";
@@ -188,7 +200,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string _currentUploadingPercentText = "0%";
 
     [ObservableProperty]
-    private string _currentUploadingStageText = "Menunggu antrean...";
+    private string _currentUploadingStageText = LocalizationService.Instance["UploadWidgetWaiting"];
 
     [ObservableProperty]
     private string _currentUploadingBytesText = "0 B / 0 B";
@@ -240,7 +252,7 @@ public sealed partial class MainViewModel : ObservableObject
     public Visibility CopyBatchProgressVisibility => HasMultipleCopyItems ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
-    private string _copyWidgetHeaderText = "Salin File";
+    private string _copyWidgetHeaderText = LocalizationService.Instance["CopyWidgetDefaultHeader"];
 
     [ObservableProperty]
     private string _copySpeedText = "--";
@@ -252,7 +264,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string _currentCopyingPercentText = "0%";
 
     [ObservableProperty]
-    private string _currentCopyingStageText = "Menyiapkan penyalinan...";
+    private string _currentCopyingStageText = LocalizationService.Instance["CopyWidgetPreparing"];
 
     [ObservableProperty]
     private string _currentCopyingBytesText = "0 B / 0 B";
@@ -282,7 +294,7 @@ public sealed partial class MainViewModel : ObservableObject
     public Visibility UpdateAvailableVisibility => IsUpdateAvailable ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
-    private string _updatePillText = "Pembaruan Tersedia";
+    private string _updatePillText = LocalizationService.Instance["UpdateAvailablePill"];
 
     public AppUpdateCheckResult? LatestUpdateInfo { get; private set; }
 
@@ -305,7 +317,51 @@ public sealed partial class MainViewModel : ObservableObject
             RunOnUi(() =>
             {
                 foreach (var acc in Accounts) acc.NotifyLocalizationChanged();
+                foreach (var drv in RemovableDrives) drv.NotifyLocalizationChanged();
+                foreach (var wf in WatchedFolders) wf.NotifyLocalizationChanged();
+
+                OnPropertyChanged(nameof(ActiveAccountPillText));
+                OnPropertyChanged(nameof(ActiveAccountDisplayEmail));
+                OnPropertyChanged(nameof(ActiveAccountQuotaDisplay));
                 OnPropertyChanged(nameof(ActiveAccountTooltipText));
+
+                UpdatePillText = LatestUpdateInfo is { IsUpdateAvailable: true } info
+                    ? Loc.Format("UpdateVersionPillFormat", info.LatestVersion)
+                    : Loc["UpdateAvailablePill"];
+
+                if (!_workerRunning)
+                {
+                    if (IsQueuePaused)
+                    {
+                        ActiveSpeedText = Loc["BadgePaused"];
+                        UploadWidgetHeaderText = Loc.Format("UploadPausedHeaderFormat", RunningAndQueuedJobs.Count);
+                        CurrentUploadingStageText = Loc["StagePausedByUser"];
+                        TrayService.UpdateStatus(Loc["TraySyncPausedStatus"], true);
+                    }
+                    else if (RunningAndQueuedJobs.Count == 0 && _sessionCompletedJobs > 0 && FailedJobs.Count == 0)
+                    {
+                        ActiveSpeedText = Loc["StatusDone"];
+                        UploadWidgetHeaderText = Loc.Format("UploadAllFinishedHeaderFormat", _sessionCompletedJobs);
+                        CurrentUploadingFileName = Loc["UploadAllMd5Matched"];
+                        CurrentUploadingStageText = Loc["UploadSavedSafeInDrive"];
+                        CurrentUploadingElapsedText = Loc["StatusVerified"];
+                        TrayService.UpdateStatus(Loc["TraySyncAllDoneStatus"], false);
+                    }
+                    else if (RunningAndQueuedJobs.Count == 0 && FailedJobs.Count == 0)
+                    {
+                        ActiveSpeedText = "0 B/s";
+                        UploadWidgetHeaderText = Loc["UploadWidgetDefaultHeader"];
+                        CurrentUploadingStageText = Loc["UploadWidgetWaiting"];
+                    }
+                }
+
+                if (!IsCopyRunning && !CanOpenCopyDestination)
+                {
+                    CopyWidgetHeaderText = Loc["CopyWidgetDefaultHeader"];
+                    CurrentCopyingStageText = Loc["CopyWidgetPreparing"];
+                }
+
+                RefreshStagingAndQueueMetrics();
                 RebuildFilteredGroupsOnUi();
             });
         };
@@ -343,7 +399,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (checkResult.IsUpdateAvailable)
             {
                 LatestUpdateInfo = checkResult;
-                UpdatePillText = $"Pembaruan v{checkResult.LatestVersion}";
+                UpdatePillText = Loc.Format("UpdateVersionPillFormat", checkResult.LatestVersion);
                 IsUpdateAvailable = true;
 
                 if (isManualUserCheck)
@@ -352,7 +408,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
                 else
                 {
-                    RaiseToast($"Versi baru SkyVault v{checkResult.LatestVersion} tersedia! Klik tombol Pembaruan di kanan atas untuk memasang otomatis.");
+                    RaiseToast(Loc.Format("UpdateAvailableToastFormat", checkResult.LatestVersion));
                 }
             }
             else if (isManualUserCheck)
@@ -505,6 +561,9 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(ActiveAccountQuotaBarVisibility));
                 OnPropertyChanged(nameof(ActiveAccountCompactInitials));
+                OnPropertyChanged(nameof(ActiveAccountPillText));
+                OnPropertyChanged(nameof(ActiveAccountDisplayEmail));
+                OnPropertyChanged(nameof(ActiveAccountQuotaDisplay));
                 OnPropertyChanged(nameof(ActiveAccountTooltipText));
             };
             newValue.PropertyChanged += _activeAccountPropHandler;
@@ -587,7 +646,7 @@ public sealed partial class MainViewModel : ObservableObject
             RunOnUi(() =>
             {
                 IsScanning = true;
-                StatusBannerText = "Memindai sumber footage...";
+                StatusBannerText = Loc["ScanSourcesStatus"];
             });
 
             var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs, footageGeoMap) = await Task.Run(async () =>
@@ -704,7 +763,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
                 else
                 {
-                    StatusBannerText = $"Memverifikasi MD5 kandidat duplikat ({uncachedLocals.Count} file)...";
+                    StatusBannerText = Loc.Format("ScanVerifyDuplicatesFormat", uncachedLocals.Count);
                 }
             });
 
@@ -727,7 +786,7 @@ public sealed partial class MainViewModel : ObservableObject
                             lastStatusTick = nowTick;
                             int capturedDone = done;
                             string capturedName = uncached.FileName;
-                            RunOnUi(() => StatusBannerText = $"Memverifikasi MD5 ({capturedDone}/{totalToHash}): {capturedName}");
+                            RunOnUi(() => StatusBannerText = Loc.Format("ScanVerifyProgressFormat", capturedDone, totalToHash, capturedName));
                         }
 
                         string md5 = await StreamingHashService.ComputeFileMd5Async(uncached.PrimaryFilePath, null, scanToken).ConfigureAwait(false);
@@ -926,7 +985,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 IsScanning = false;
                 StatusBannerText = string.Empty;
-                RaiseToast($"Pemindaian terhenti: {ex.Message}");
+                RaiseToast(Loc.Format("ScanStoppedToastFormat", ex.Message));
             });
         }
     }
@@ -1263,6 +1322,7 @@ public sealed partial class MainViewModel : ObservableObject
             wf.TotalClips = inFolder.Count;
             wf.SyncedClips = inFolder.Count(u => u.IsSyncedSafe);
             wf.PendingClips = inFolder.Count(u => !u.IsSyncedSafe);
+            wf.NotifyLocalizationChanged();
         }
     }
 
@@ -1311,7 +1371,7 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedCount = selected.Count;
         HasSelection = SelectedCount > 0;
         long bytes = selected.Sum(i => i.SizeBytes);
-        SelectedSummaryText = $"{SelectedCount} dipilih ({UnifiedFootageItem.FormatBytes(bytes)})";
+        SelectedSummaryText = Loc.Format("SelectedSummaryFormat", SelectedCount, UnifiedFootageItem.FormatBytes(bytes));
     }
 
     public void ClearSelection()
@@ -1341,7 +1401,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (ActiveTargetAccount is null)
         {
-            RaiseToast("Hubungkan minimal satu Akun Google Drive terlebih dahulu di menu Akun Google Drive.");
+            RaiseToast(Loc["ToastConnectAccountFirst"]);
             App.MainAppWindow?.NavigateByTag("accounts");
             return;
         }
@@ -1352,7 +1412,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (candidates.Count == 0)
         {
-            RaiseToast("Semua klip yang dipilih sudah aman ter-upload di Google Drive.");
+            RaiseToast(Loc["ToastAllSelectedAlreadySynced"]);
             return;
         }
 
@@ -1386,7 +1446,7 @@ public sealed partial class MainViewModel : ObservableObject
                 SessionLabel = sessionLabel,
                 CaptureTimeLocal = item.CaptureTimeLocal,
                 Status = quickOffloadToStaging ? FootageSyncStatus.Staging : FootageSyncStatus.Queued,
-                StageText = "Dalam antrean"
+                StageText = Loc["StageInQueue"]
             };
             newJobs.Add((item, job));
         }
@@ -1421,13 +1481,13 @@ public sealed partial class MainViewModel : ObservableObject
             IsUploadWidgetMinimized = false;
 
             var firstJob = newJobs[0].Job;
-            UploadWidgetHeaderText = $"Menyiapkan upload ({RunningAndQueuedJobs.Count} klip)";
+            UploadWidgetHeaderText = Loc.Format("UploadPreparingHeaderFormat", RunningAndQueuedJobs.Count);
             CurrentUploadingFileName = firstJob.FileName;
             CurrentUploadingPercentText = "0%";
-            CurrentUploadingStageText = "Tahap 1/3: Menyiapkan sesi transfer...";
+            CurrentUploadingStageText = Loc["Stage1PreparingSession"];
             CurrentUploadingBytesText = $"0 B / {UnifiedFootageItem.FormatBytes(firstJob.SizeBytes)}";
-            CurrentUploadingElapsedText = "Berjalan 00:00";
-            CurrentUploadingFileDetail = $"Target: {targetAcc.Email}";
+            CurrentUploadingElapsedText = Loc.Format("ElapsedFormat", "00:00");
+            CurrentUploadingFileDetail = Loc.Format("TargetEmailFormat", targetAcc.Email);
             CurrentUploadingFileProgress = 0;
             IsCurrentFileIndeterminate = true;
 
@@ -1461,7 +1521,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsCopyRunning)
         {
             IsCopyWidgetVisible = true;
-            RaiseToast("Proses penyalinan sedang berjalan. Tunggu hingga selesai atau klik Batal.");
+            RaiseToast(Loc["ToastCopyAlreadyRunning"]);
             return;
         }
 
@@ -1475,7 +1535,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (anyCloudOnly && Accounts.Count == 0)
         {
-            RaiseToast("Hubungkan akun Google Drive terlebih dahulu untuk mengunduh file yang hanya tersedia di Cloud.");
+            RaiseToast(Loc["ToastCopyConnectDriveFirst"]);
             bool allCloudOnly = selectedItems.All(i =>
                 (string.IsNullOrWhiteSpace(i.LocalFilePath) || !File.Exists(i.LocalFilePath)) &&
                 (string.IsNullOrWhiteSpace(i.StagingFilePath) || !File.Exists(i.StagingFilePath)));
@@ -1507,20 +1567,20 @@ public sealed partial class MainViewModel : ObservableObject
         LastCopyDestinationFolder = destFull;
         HasMultipleCopyItems = selectedItems.Count > 1;
         CopyWidgetHeaderText = anyCloudOnly
-            ? $"Mengunduh & Menyalin (1/{selectedItems.Count})"
-            : $"Menyalin (1/{selectedItems.Count})";
-        CopySpeedText = "Menyiapkan...";
+            ? Loc.Format("CopyHeaderDownloadAndCopyFormat", 1, selectedItems.Count)
+            : Loc.Format("CopyHeaderCopyingFormat", 1, selectedItems.Count);
+        CopySpeedText = Loc["CopySpeedPreparing"];
         CurrentCopyingFileName = firstItem.FileName;
         CurrentCopyingPercentText = "0%";
         CurrentCopyingStageText = anyCloudOnly
-            ? "Menghubungkan ke Google Drive..."
-            : "Menyiapkan penyalinan file...";
+            ? Loc["CopyStageConnectingDrive"]
+            : Loc["CopyStagePreparingLocal"];
         CurrentCopyingBytesText = $"0 B / {UnifiedFootageItem.FormatBytes(firstItem.SizeBytes)}";
-        CurrentCopyingDestText = $"Tujuan: {destFull}";
+        CurrentCopyingDestText = Loc.Format("CopyDestFormat", destFull);
         CurrentCopyingFileProgress = 0;
         IsCurrentCopyIndeterminate = true;
         OverallCopyProgress = 0;
-        OverallCopySummary = $"{selectedItems.Count} file ({UnifiedFootageItem.FormatBytes(totalBatchBytes)})";
+        OverallCopySummary = Loc.FormatFileCountAndBytes(selectedItems.Count, totalBatchBytes, UnifiedFootageItem.FormatBytes(totalBatchBytes));
 
         object progressLock = new();
         CopyProgressReport latestReport = default!;
@@ -1571,8 +1631,8 @@ public sealed partial class MainViewModel : ObservableObject
                     : itemPct;
 
                 CopyWidgetHeaderText = snap.IsCloudDownload
-                    ? $"Mengunduh & Menyalin ({snap.CurrentIndex}/{snap.TotalCount})"
-                    : $"Menyalin ({snap.CurrentIndex}/{snap.TotalCount})";
+                    ? Loc.Format("CopyHeaderDownloadAndCopyFormat", snap.CurrentIndex, snap.TotalCount)
+                    : Loc.Format("CopyHeaderCopyingFormat", snap.CurrentIndex, snap.TotalCount);
                 CurrentCopyingFileName = snap.FileName;
                 CurrentCopyingStageText = snap.StageMessage;
                 IsCurrentCopyIndeterminate = snap.IsCloudDownload && snap.ItemBytesProcessed == 0;
@@ -1581,7 +1641,7 @@ public sealed partial class MainViewModel : ObservableObject
                 CurrentCopyingBytesText = $"{UnifiedFootageItem.FormatBytes(snap.ItemBytesProcessed)} / {UnifiedFootageItem.FormatBytes(snap.ItemTotalBytes)}";
                 CopySpeedText = snap.SpeedBytesPerSec > 1.0
                     ? $"{UnifiedFootageItem.FormatBytes((long)snap.SpeedBytesPerSec)}/s"
-                    : (snap.IsCloudDownload ? "Mengunduh..." : "Menyalin...");
+                    : (snap.IsCloudDownload ? Loc["CopySpeedDownloading"] : Loc["CopySpeedCopying"]);
                 OverallCopyProgress = batchPct;
                 OverallCopySummary = $"{UnifiedFootageItem.FormatBytes(snap.BatchBytesProcessed)} / {UnifiedFootageItem.FormatBytes(snap.BatchTotalBytes)} ({batchPct:0.0}%)";
             });
@@ -1621,14 +1681,14 @@ public sealed partial class MainViewModel : ObservableObject
                 CurrentCopyingFileProgress = 100;
                 CurrentCopyingPercentText = "100%";
                 OverallCopyProgress = 100;
-                CopySpeedText = result.FailedCount == 0 ? "Selesai" : $"{result.FailedCount} kendala";
+                CopySpeedText = result.FailedCount == 0 ? Loc["StatusDone"] : Loc.Format("CopyIssuesCountFormat", result.FailedCount);
 
                 string summaryMsg = BuildCopyResultToast(result);
                 CopyWidgetHeaderText = result.FailedCount == 0
-                    ? $"Selesai Disalin ({result.SucceededCount} file)"
-                    : $"Disalin ({result.SucceededCount} berhasil, {result.FailedCount} gagal)";
+                    ? Loc.Format("CopyDoneHeaderFormat", result.SucceededCount)
+                    : Loc.Format("CopyPartialHeaderFormat", result.SucceededCount, result.FailedCount);
                 CurrentCopyingStageText = result.FailedCount == 0
-                    ? "Seluruh salinan file siap di direktori tujuan"
+                    ? Loc["CopyDoneStage"]
                     : result.Errors[0].ErrorMessage;
                 OverallCopySummary = summaryMsg;
                 RaiseToast(summaryMsg);
@@ -1642,10 +1702,10 @@ public sealed partial class MainViewModel : ObservableObject
                 CanOpenCopyDestination = cancelDirExists;
                 IsCopyRunning = false;
                 IsCurrentCopyIndeterminate = false;
-                CopySpeedText = "Dibatalkan";
-                CopyWidgetHeaderText = "Penyalinan Dibatalkan";
-                CurrentCopyingStageText = "Operasi dibatalkan oleh pengguna.";
-                RaiseToast("Proses penyalinan file dibatalkan.");
+                CopySpeedText = Loc["StatusCancelled"];
+                CopyWidgetHeaderText = Loc["CopyCancelledHeader"];
+                CurrentCopyingStageText = Loc["CopyCancelledStage"];
+                RaiseToast(Loc["ToastCopyCancelled"]);
             });
         }
         catch (Exception ex)
@@ -1657,10 +1717,10 @@ public sealed partial class MainViewModel : ObservableObject
                 CanOpenCopyDestination = errDirExists;
                 IsCopyRunning = false;
                 IsCurrentCopyIndeterminate = false;
-                CopySpeedText = "Gagal";
-                CopyWidgetHeaderText = "Penyalinan Gagal";
+                CopySpeedText = Loc["StatusFailed"];
+                CopyWidgetHeaderText = Loc["CopyFailedHeader"];
                 CurrentCopyingStageText = ex.Message;
-                RaiseToast($"Gagal menyalin file: {ex.Message}");
+                RaiseToast(Loc.Format("ToastCopyFailedFormat", ex.Message));
             });
         }
     }
@@ -1709,32 +1769,32 @@ public sealed partial class MainViewModel : ObservableObject
         return anyInIndexedSource;
     }
 
-    private static string BuildCopyResultToast(BatchCopyResult result)
+    private string BuildCopyResultToast(BatchCopyResult result)
     {
         var parts = new List<string>(3);
         if (result.CopiedLocalCount > 0)
         {
-            parts.Add($"{result.CopiedLocalCount} disalin");
+            parts.Add(Loc.Format("CopyPartLocalFormat", result.CopiedLocalCount));
         }
         if (result.DownloadedCloudCount > 0)
         {
-            parts.Add($"{result.DownloadedCloudCount} diunduh dari Cloud & disalin");
+            parts.Add(Loc.Format("CopyPartCloudFormat", result.DownloadedCloudCount));
         }
         if (result.AlreadyThereCount > 0)
         {
-            parts.Add($"{result.AlreadyThereCount} sudah ada di tujuan");
+            parts.Add(Loc.Format("CopyPartAlreadyFormat", result.AlreadyThereCount));
         }
 
         string core = parts.Count > 0
             ? string.Join(", ", parts)
-            : "Tidak ada file yang disalin";
+            : Loc["CopyNone"];
 
         if (result.FailedCount > 0)
         {
-            return $"{core} ({result.FailedCount} gagal: {result.Errors[0].ErrorMessage}).";
+            return Loc.Format("CopyResultWithErrorsFormat", core, result.FailedCount, result.Errors[0].ErrorMessage);
         }
 
-        return $"Berhasil: {core} ke {result.DestinationFolder}.";
+        return Loc.Format("CopyResultSuccessFormat", core, result.DestinationFolder);
     }
 
     [RelayCommand]
@@ -1754,7 +1814,7 @@ public sealed partial class MainViewModel : ObservableObject
         FailedJobs.Remove(job);
         job.Status = FootageSyncStatus.Queued;
         job.ErrorMessage = null;
-        job.StageText = "Menunggu giliran ulang...";
+        job.StageText = Loc["StageWaitingRetry"];
         job.SpeedBytesPerSec = 0;
         if (string.IsNullOrWhiteSpace(job.ResumableSessionUri))
         {
@@ -1805,14 +1865,14 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 j.Status = FootageSyncStatus.Paused;
                 j.SpeedBytesPerSec = 0;
-                j.StageText = "Dijeda (siap dilanjutkan dari segmen terakhir)";
+                j.StageText = Loc["StagePausedResumable"];
             }
             _latestActiveSpeedBps = 0;
-            ActiveSpeedText = "Dijeda";
-            UploadWidgetHeaderText = $"Upload Dijeda ({RunningAndQueuedJobs.Count} tersisa)";
-            CurrentUploadingStageText = "Dijeda sementara oleh pengguna";
+            ActiveSpeedText = Loc["BadgePaused"];
+            UploadWidgetHeaderText = Loc.Format("UploadPausedHeaderFormat", RunningAndQueuedJobs.Count);
+            CurrentUploadingStageText = Loc["StagePausedByUser"];
             IsCurrentFileIndeterminate = false;
-            TrayService.UpdateStatus("SkyVault - Sinkronisasi Dijeda", true);
+            TrayService.UpdateStatus(Loc["TraySyncPausedStatus"], true);
         }
         else
         {
@@ -1962,11 +2022,11 @@ public sealed partial class MainViewModel : ObservableObject
                     RunOnUi(() =>
                     {
                         job.Status = FootageSyncStatus.Staging;
-                        job.StageText = $"Quick Offload ke PC ({capturedIdx}/{stagingBatch.Count})";
+                        job.StageText = Loc.Format("QuickOffloadHeaderFormat", capturedIdx, stagingBatch.Count);
                         linkedItem.SyncStatus = FootageSyncStatus.Staging;
-                        UploadWidgetHeaderText = $"Quick Offload ke PC ({capturedIdx}/{stagingBatch.Count})";
+                        UploadWidgetHeaderText = Loc.Format("QuickOffloadHeaderFormat", capturedIdx, stagingBatch.Count);
                         CurrentUploadingFileName = job.FileName;
-                        CurrentUploadingStageText = "Menyalin dari kartu memori ke buffer PC...";
+                        CurrentUploadingStageText = Loc["StageCopyingSdToPc"];
                         IsCurrentFileIndeterminate = false;
                     });
 
@@ -1998,7 +2058,7 @@ public sealed partial class MainViewModel : ObservableObject
                                 CurrentUploadingFileProgress = pct;
                                 CurrentUploadingPercentText = $"{pct:0.0}%";
                                 CurrentUploadingBytesText = $"{UnifiedFootageItem.FormatBytes(copiedBytes)} / {UnifiedFootageItem.FormatBytes(jobSize)}";
-                                CurrentUploadingElapsedText = $"Berjalan {FormatDuration(stgSw.Elapsed.TotalSeconds)}";
+                                CurrentUploadingElapsedText = Loc.Format("ElapsedFormat", FormatDuration(stgSw.Elapsed.TotalSeconds));
                                 ActiveSpeedText = $"{UnifiedFootageItem.FormatBytes((long)copyBps)}/s";
                             });
                         }
@@ -2039,15 +2099,15 @@ public sealed partial class MainViewModel : ObservableObject
                         linkedItem.StagingFilePath = stagedFile;
                         job.StagingPath = stagedFile;
                         job.Status = FootageSyncStatus.Queued;
-                        job.StageText = "Tersimpan di buffer PC, siap upload";
+                        job.StageText = Loc["StageStagedReady"];
                         RefreshStagingAndQueueMetrics();
                     });
                 }
 
                 TrayService.ShowNotification(
-                    "Quick Offload Selesai - Kartu Memori Aman Dilepas",
-                    $"Seluruh {stagingBatch.Count} klip baru telah disalin ke PC dan sedang di-upload ke Google Drive.");
-                RaiseToast("Quick Offload selesai! Kartu memori sekarang aman untuk dilepas.");
+                    Loc["TrayQuickOffloadDoneTitle"],
+                    Loc.Format("TrayQuickOffloadDoneBodyFormat", stagingBatch.Count));
+                RaiseToast(Loc["ToastQuickOffloadDone"]);
             }
 
             // Phase 2: Direct Resumable Streaming Upload with Real-Time 100ms Socket Telemetry
@@ -2061,7 +2121,7 @@ public sealed partial class MainViewModel : ObservableObject
                     RunOnUi(() =>
                     {
                         nextJob.Status = FootageSyncStatus.Error;
-                        nextJob.ErrorMessage = "Akun Google Drive tujuan tidak ditemukan.";
+                        nextJob.ErrorMessage = Loc["ErrTargetAccountMissing"];
                         RunningAndQueuedJobs.Remove(nextJob);
                         FailedJobs.Insert(0, nextJob);
                         RefreshStagingAndQueueMetrics();
@@ -2090,14 +2150,14 @@ public sealed partial class MainViewModel : ObservableObject
                         RunOnUi(() =>
                         {
                             nextJob.Status = FootageSyncStatus.Uploading;
-                            nextJob.StageText = "Tahap 1/3: Menghitung sidik jari MD5 lokal...";
-                            UploadWidgetHeaderText = $"Meng-upload {displayIndex} dari {displayTotal} klip";
+                            nextJob.StageText = Loc["Stage1HashingMd5"];
+                            UploadWidgetHeaderText = Loc.Format("UploadHeaderProgressFormat", displayIndex, displayTotal);
                             CurrentUploadingFileName = execInput.FileName;
                             CurrentUploadingPercentText = "0%";
-                            CurrentUploadingStageText = "Tahap 1/3: Menghitung sidik jari MD5 lokal...";
+                            CurrentUploadingStageText = Loc["Stage1HashingMd5"];
                             CurrentUploadingBytesText = $"0 B / {UnifiedFootageItem.FormatBytes(execInput.SizeBytes)}";
-                            CurrentUploadingElapsedText = "Berjalan 00:00";
-                            CurrentUploadingFileDetail = $"Target: {execInput.TargetAccountEmail}";
+                            CurrentUploadingElapsedText = Loc.Format("ElapsedFormat", "00:00");
+                            CurrentUploadingFileDetail = Loc.Format("TargetEmailFormat", execInput.TargetAccountEmail);
                             CurrentUploadingFileProgress = 0;
                             IsCurrentFileIndeterminate = false;
                         });
@@ -2113,7 +2173,7 @@ public sealed partial class MainViewModel : ObservableObject
                             {
                                 CurrentUploadingFileProgress = pct;
                                 CurrentUploadingPercentText = $"{pct:0}%";
-                                CurrentUploadingStageText = $"Tahap 1/3: Menghitung sidik jari MD5 lokal ({pct:0}%)...";
+                                CurrentUploadingStageText = Loc.Format("Stage1HashingMd5PctFormat", (int)Math.Round(pct));
                                 CurrentUploadingBytesText = $"{UnifiedFootageItem.FormatBytes(hashedBytes)} / {UnifiedFootageItem.FormatBytes(execInput.SizeBytes)}";
                                 CurrentUploadingElapsedText = $"MD5 {FormatDuration(hashSw.Elapsed.TotalSeconds)}";
                             });
@@ -2142,14 +2202,14 @@ public sealed partial class MainViewModel : ObservableObject
                     RunOnUi(() =>
                     {
                         nextJob.Status = FootageSyncStatus.Uploading;
-                        nextJob.StageText = "Tahap 2/3: Menghubungkan sesi Google Drive...";
+                        nextJob.StageText = Loc["Stage2ConnectingDrive"];
                         if (linkedItem is not null) linkedItem.SyncStatus = FootageSyncStatus.Uploading;
-                        UploadWidgetHeaderText = $"Meng-upload {displayIndex} dari {displayTotal} klip";
+                        UploadWidgetHeaderText = Loc.Format("UploadHeaderProgressFormat", displayIndex, displayTotal);
                         CurrentUploadingFileName = execInput.FileName;
                         CurrentUploadingPercentText = $"{nextJob.ProgressPercent:0.0}%";
-                        CurrentUploadingStageText = "Tahap 2/3: Menyiapkan sesi Resumable Google Drive...";
+                        CurrentUploadingStageText = Loc["Stage2PreparingResumable"];
                         CurrentUploadingBytesText = $"{UnifiedFootageItem.FormatBytes(nextJob.BytesSent)} / {UnifiedFootageItem.FormatBytes(execInput.SizeBytes)}";
-                        CurrentUploadingFileDetail = $"Target: {execInput.TargetAccountEmail}";
+                        CurrentUploadingFileDetail = Loc.Format("TargetEmailFormat", execInput.TargetAccountEmail);
                         CurrentUploadingFileProgress = nextJob.ProgressPercent;
                         IsCurrentFileIndeterminate = true;
                         RefreshStagingAndQueueMetrics();
@@ -2195,22 +2255,22 @@ public sealed partial class MainViewModel : ObservableObject
                             string stageDesc = snap.Stage switch
                             {
                                 TransferStage.ConnectingDrive => string.IsNullOrWhiteSpace(snap.DetailMessage)
-                                    ? "Tahap 2/3: Menyiapkan folder di Google Drive..."
-                                    : $"Tahap 2/3: {snap.DetailMessage}",
+                                    ? Loc["Stage2PreparingFolder"]
+                                    : Loc.Format("Stage2PrefixFormat", snap.DetailMessage),
                                 TransferStage.UploadingStream => !string.IsNullOrWhiteSpace(snap.DetailMessage)
-                                    ? $"Tahap 2/3: {snap.DetailMessage}"
-                                    : $"Tahap 2/3: Streaming ke Google Drive  |  Segmen {snap.CurrentChunk}/{snap.TotalChunks}",
-                                TransferStage.UploadingCompanionSrt => "Tahap 3/3: Mengunggah file telemetri pendamping (.SRT)...",
+                                    ? Loc.Format("Stage2PrefixFormat", snap.DetailMessage)
+                                    : Loc.Format("Stage2StreamingChunkFormat", snap.CurrentChunk, snap.TotalChunks),
+                                TransferStage.UploadingCompanionSrt => Loc["Stage3UploadingSrt"],
                                 TransferStage.VerifyingServerMd5 => string.IsNullOrWhiteSpace(snap.DetailMessage)
-                                    ? "Tahap 3/3: Memverifikasi sidik jari MD5 di server Google..."
-                                    : $"Tahap 3/3: {snap.DetailMessage}",
-                                TransferStage.Completed => "Selesai & Terverifikasi MD5 100%",
-                                _ => "Memproses transfer..."
+                                    ? Loc["Stage3VerifyingMd5"]
+                                    : Loc.Format("Stage3PrefixFormat", snap.DetailMessage),
+                                TransferStage.Completed => Loc["StageCompletedVerified"],
+                                _ => Loc["StageProcessingTransfer"]
                             };
 
                             string perFileEta = snap.EtaSeconds.HasValue && snap.EtaSeconds.Value > 0
                                 ? FormatEtaText(snap.EtaSeconds.Value)
-                                : (snap.Stage is TransferStage.VerifyingServerMd5 or TransferStage.UploadingCompanionSrt ? "Hampir selesai..." : string.Empty);
+                                : (snap.Stage is TransferStage.VerifyingServerMd5 or TransferStage.UploadingCompanionSrt ? Loc["EtaAlmostDone"] : string.Empty);
 
                             nextJob.StageText = stageDesc;
                             nextJob.EtaLabel = perFileEta;
@@ -2227,17 +2287,17 @@ public sealed partial class MainViewModel : ObservableObject
                             }
 
                             bool indeterminate = snap.Stage == TransferStage.ConnectingDrive && snap.BytesSent == 0;
-                            UploadWidgetHeaderText = $"Meng-upload {displayIndex} dari {displayTotal} klip";
+                            UploadWidgetHeaderText = Loc.Format("UploadHeaderProgressFormat", displayIndex, displayTotal);
                             CurrentUploadingFileName = execInput.FileName;
                             IsCurrentFileIndeterminate = indeterminate;
                             CurrentUploadingFileProgress = indeterminate ? 0 : pct;
                             CurrentUploadingPercentText = $"{pct:0.0}%";
                             CurrentUploadingStageText = stageDesc;
                             CurrentUploadingBytesText = $"{UnifiedFootageItem.FormatBytes(snap.BytesSent)} / {UnifiedFootageItem.FormatBytes(snap.TotalBytes)}";
-                            CurrentUploadingElapsedText = $"Berjalan {FormatDuration(snap.ElapsedSeconds)}";
+                            CurrentUploadingElapsedText = Loc.Format("ElapsedFormat", FormatDuration(snap.ElapsedSeconds));
                             CurrentUploadingFileDetail = execInput.HasSrt()
-                                ? $"Target: {execInput.TargetAccountEmail}  |  + Telemetri .SRT"
-                                : $"Target: {execInput.TargetAccountEmail}";
+                                ? Loc.Format("TargetEmailWithSrtFormat", execInput.TargetAccountEmail)
+                                : Loc.Format("TargetEmailFormat", execInput.TargetAccountEmail);
 
                             RefreshStagingAndQueueMetrics();
                             TrayService.UpdateStatus(
@@ -2313,8 +2373,8 @@ public sealed partial class MainViewModel : ObservableObject
                         nextJob.BytesSent = cloudRecord.SizeBytes;
                         nextJob.Status = doneStatus;
                         nextJob.ErrorMessage = null;
-                        nextJob.StageText = "Terverifikasi MD5 100%";
-                        nextJob.EtaLabel = "Selesai";
+                        nextJob.StageText = Loc["StageVerified100"];
+                        nextJob.EtaLabel = Loc["StatusDone"];
 
                         RunningAndQueuedJobs.Remove(nextJob);
                         CompletedJobs.Insert(0, nextJob);
@@ -2376,7 +2436,7 @@ public sealed partial class MainViewModel : ObservableObject
                     {
                         nextJob.Status = FootageSyncStatus.Paused;
                         nextJob.SpeedBytesPerSec = 0;
-                        nextJob.StageText = "Dijeda";
+                        nextJob.StageText = Loc["BadgePaused"];
                     });
                     throw;
                 }
@@ -2406,7 +2466,7 @@ public sealed partial class MainViewModel : ObservableObject
                         nextJob.SpeedBytesPerSec = 0;
                         nextJob.ErrorMessage = ex.Message;
                         nextJob.FullErrorDetails = fullDetails;
-                        nextJob.StageText = "Gagal — klik Salin Error atau Coba Lagi";
+                        nextJob.StageText = Loc["StageFailedActionHint"];
 
                         RunningAndQueuedJobs.Remove(nextJob);
                         FailedJobs.Insert(0, nextJob);
@@ -2417,9 +2477,9 @@ public sealed partial class MainViewModel : ObservableObject
                         }
 
                         _latestActiveSpeedBps = 0;
-                        ActiveSpeedText = "Terhenti";
-                        UploadWidgetHeaderText = "Upload mengalami kendala";
-                        CurrentUploadingStageText = "Klik Log Error untuk salin detail atau Coba Lagi";
+                        ActiveSpeedText = Loc["StatusStopped"];
+                        UploadWidgetHeaderText = Loc["UploadErrorHeader"];
+                        CurrentUploadingStageText = Loc["UploadErrorStageHint"];
                         CurrentUploadingFileDetail = ex.Message;
                         IsCurrentFileIndeterminate = false;
                         RefreshTimelineGroupMetadataOnUi();
@@ -2435,23 +2495,23 @@ public sealed partial class MainViewModel : ObservableObject
                 RunOnUi(() =>
                 {
                     _latestActiveSpeedBps = 0;
-                    ActiveSpeedText = "Selesai";
-                    UploadWidgetHeaderText = $"{finishedCount} klip selesai di-upload";
-                    CurrentUploadingFileName = "Seluruh sidik jari MD5 cocok 100%";
+                    ActiveSpeedText = Loc["StatusDone"];
+                    UploadWidgetHeaderText = Loc.Format("UploadAllFinishedHeaderFormat", finishedCount);
+                    CurrentUploadingFileName = Loc["UploadAllMd5Matched"];
                     CurrentUploadingPercentText = "100%";
-                    CurrentUploadingStageText = "Tersimpan aman di Google Drive";
+                    CurrentUploadingStageText = Loc["UploadSavedSafeInDrive"];
                     CurrentUploadingBytesText = UnifiedFootageItem.FormatBytes(_sessionCompletedBytes);
-                    CurrentUploadingElapsedText = "Terverifikasi";
+                    CurrentUploadingElapsedText = Loc["StatusVerified"];
                     CurrentUploadingFileProgress = 100;
                     OverallQueueProgress = 100;
                     IsCurrentFileIndeterminate = false;
                     RebuildFilteredGroupsOnUi();
                 });
 
-                TrayService.UpdateStatus("SkyVault - Seluruh Sinkronisasi Selesai", false);
+                TrayService.UpdateStatus(Loc["TraySyncAllDoneStatus"], false);
                 TrayService.ShowNotification(
-                    "Sinkronisasi Google Drive Selesai",
-                    $"Seluruh {finishedCount} klip footage telah ter-upload dan terverifikasi MD5 100%.");
+                    Loc["TraySyncDoneTitle"],
+                    Loc.Format("TraySyncDoneBodyFormat", finishedCount));
                 _ = Task.Run(() => HealAccountsMetadataInBackgroundAsync());
             }
         }
@@ -2473,7 +2533,7 @@ public sealed partial class MainViewModel : ObservableObject
         var staged = RunningAndQueuedJobs.Where(j => !string.IsNullOrWhiteSpace(j.StagingPath)).ToList();
         StagingClipCount = staged.Count;
         long stgBytes = staged.Sum(j => j.SizeBytes);
-        StagingSummaryText = $"{StagingClipCount} file ({UnifiedFootageItem.FormatBytes(stgBytes)})";
+        StagingSummaryText = Loc.FormatFileCountAndBytes(StagingClipCount, stgBytes, UnifiedFootageItem.FormatBytes(stgBytes));
 
         long remainingTotalBytes = RunningAndQueuedJobs.Sum(j => j.SizeBytes);
         long activeSentBytes = RunningAndQueuedJobs.Sum(j => j.BytesSent);
@@ -2487,15 +2547,15 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 OverallQueueProgress = 0;
                 OverallQueueSummary = FailedJobs.Count > 0
-                    ? $"{FailedJobs.Count} klip tertunda (klik Coba Lagi)"
-                    : "Tidak ada antrean aktif";
+                    ? Loc.Format("PendingFailedSummaryFormat", FailedJobs.Count)
+                    : Loc["NoActiveQueue"];
             }
             else
             {
                 OverallQueueProgress = 100;
-                OverallQueueSummary = $"Selesai ({UnifiedFootageItem.FormatBytes(_sessionCompletedBytes)})";
+                OverallQueueSummary = Loc.Format("QueueDoneSummaryFormat", UnifiedFootageItem.FormatBytes(_sessionCompletedBytes));
             }
-            EtaText = FailedJobs.Count > 0 ? "Perlu tindakan" : "--";
+            EtaText = FailedJobs.Count > 0 ? Loc["ActionNeeded"] : "--";
         }
         else
         {
@@ -2506,7 +2566,7 @@ public sealed partial class MainViewModel : ObservableObject
             long bytesLeft = Math.Max(0, grandTotalBytes - grandSentBytes);
             if (IsQueuePaused)
             {
-                EtaText = "Dijeda";
+                EtaText = Loc["BadgePaused"];
             }
             else if (activeSpd > 1024 && bytesLeft > 0)
             {
@@ -2514,23 +2574,23 @@ public sealed partial class MainViewModel : ObservableObject
             }
             else if (bytesLeft == 0)
             {
-                EtaText = "Memverifikasi MD5...";
+                EtaText = Loc["VerifyingMd5Short"];
             }
             else
             {
-                EtaText = "Mengukur kecepatan...";
+                EtaText = Loc["MeasuringSpeed"];
             }
         }
     }
 
-    private static string FormatEtaText(double seconds)
+    private string FormatEtaText(double seconds)
     {
         var eta = TimeSpan.FromSeconds(Math.Max(1, seconds));
         if (eta.TotalHours >= 1)
-            return $"ETA ~{(int)eta.TotalHours}j {eta.Minutes}m";
+            return Loc.Format("EtaHoursMinutesFormat", (int)eta.TotalHours, eta.Minutes);
         if (eta.TotalMinutes >= 1)
-            return $"ETA ~{(int)eta.TotalMinutes}m {eta.Seconds:D2}d";
-        return $"ETA ~{Math.Max(1, (int)Math.Ceiling(eta.TotalSeconds))} dtk";
+            return Loc.Format("EtaMinutesSecondsFormat", (int)eta.TotalMinutes, eta.Seconds);
+        return Loc.Format("EtaSecondsFormat", Math.Max(1, (int)Math.Ceiling(eta.TotalSeconds)));
     }
 
     private static string FormatDuration(double seconds)
@@ -2567,6 +2627,9 @@ public sealed partial class MainViewModel : ObservableObject
             account.LastSyncedUtc = res.SyncedUtc;
             OnPropertyChanged(nameof(ActiveTargetAccount));
             OnPropertyChanged(nameof(ActiveAccountQuotaBarVisibility));
+            OnPropertyChanged(nameof(ActiveAccountPillText));
+            OnPropertyChanged(nameof(ActiveAccountDisplayEmail));
+            OnPropertyChanged(nameof(ActiveAccountQuotaDisplay));
             OnPropertyChanged(nameof(ActiveAccountTooltipText));
         });
 
@@ -2609,7 +2672,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             report += $"\n\n--- Job Raw Detail ({job.FileName}) ---\n{job.FullErrorDetails}";
         }
-        else if (!string.IsNullOrWhiteSpace(job.ErrorMessage) && report.Contains("(Belum ada catatan", StringComparison.Ordinal))
+        else if (!string.IsNullOrWhiteSpace(job.ErrorMessage) &&
+                 (report.Contains("(Belum ada catatan", StringComparison.Ordinal) || report.Contains("(No error or retry", StringComparison.Ordinal)))
         {
             report = $"=== SKYVAULT JOB ERROR ===\nFile: {job.FileName}\nAccount: {job.TargetAccountEmail}\nProgress: {job.BytesSent}/{job.SizeBytes}\nError: {job.ErrorMessage}";
         }
@@ -2618,7 +2682,7 @@ public sealed partial class MainViewModel : ObservableObject
         pkg.SetText(report);
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
         Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
-        RaiseToast($"Detail error {job.FileName} berhasil disalin ke Clipboard (siap Ctrl+V).");
+        RaiseToast(Loc.Format("ToastJobErrorCopiedFormat", job.FileName));
     }
 
     public void CopyAllDiagnosticsToClipboard(bool errorsAndRetriesOnly = true)
@@ -2628,7 +2692,7 @@ public sealed partial class MainViewModel : ObservableObject
         pkg.SetText(report);
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
         Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
-        RaiseToast("Log diagnostik berhasil disalin ke Clipboard (siap Ctrl+V).");
+        RaiseToast(Loc["ToastDiagCopied"]);
     }
 
     public void RunOnUi(Action action)

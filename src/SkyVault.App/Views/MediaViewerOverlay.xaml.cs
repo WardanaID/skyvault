@@ -9,6 +9,7 @@ using SkyVault.App.Converters;
 using SkyVault.App.Helpers;
 using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 using SkyVault.Core.Services;
 using Windows.Foundation;
@@ -130,22 +131,24 @@ public sealed partial class MediaViewerOverlay : UserControl
         NextMediaBtn.IsEnabled = _currentIndex < _playlist.Count - 1;
         NextMediaBtn.Opacity = _currentIndex < _playlist.Count - 1 ? 1.0 : 0.3;
 
+        var loc = LocalizationService.Instance;
         StatusPillBorder.Background = (Microsoft.UI.Xaml.Media.Brush)new SyncStatusToBadgeBrushConverter().Convert(item.SyncStatus, typeof(object), "", "");
         StatusPillText.Text = !string.IsNullOrWhiteSpace(item.CloudAccountEmail)
-            ? $"Aman di {item.CloudAccountEmail}"
+            ? loc.Format("ViewerSafeInAccountFormat", item.CloudAccountEmail)
             : (string)new SyncStatusToLabelConverter().Convert(item.SyncStatus, typeof(string), "", "");
 
         OpenDriveWebBtn.Visibility = !string.IsNullOrWhiteSpace(item.CloudWebViewLink) ? Visibility.Visible : Visibility.Collapsed;
 
-        DetailSpecsText.Text = $"{item.ResolutionBadge}  |  {item.FormattedSize}\nDiambil: {item.CaptureTimeLocal:dd MMM yyyy HH:mm:ss}" +
-            (item.HasLocation ? $"\nLokasi: {item.LocationName}" : string.Empty);
+        string capturedStr = item.CaptureTimeLocal.ToString("dd MMM yyyy HH:mm:ss", loc.CurrentCulture);
+        DetailSpecsText.Text = $"{item.ResolutionBadge}  |  {item.FormattedSize}\n{loc["ViewerCapturedPrefix"]}: {capturedStr}" +
+            (item.HasLocation ? $"\n{loc["ViewerLocationPrefix"]}: {item.LocationName}" : string.Empty);
         DetailLocalPathText.Text = !string.IsNullOrWhiteSpace(item.LocalFilePath)
             ? $"{item.LocalFilePath}{(item.HasSrt ? " (+ .SRT)" : "")}{(item.HasProxy ? " (+ Proxy)" : "")}"
-            : "Tidak ada di kartu memori (Diputar langsung dari Cloud)";
+            : loc["ViewerNotOnSdStreamCloud"];
         DetailCloudPathText.Text = !string.IsNullOrWhiteSpace(item.CloudAccountEmail)
             ? $"{item.CloudAccountEmail}\n/{item.CloudFolderPath}/{item.FileName}"
-            : "Belum di-upload ke Google Drive";
-        DetailLocalMd5Text.Text = $"Lokal : {(string.IsNullOrWhiteSpace(item.Md5Checksum) ? "Dihitung saat sync" : item.Md5Checksum)}";
+            : loc["ViewerNotUploadedYet"];
+        DetailLocalMd5Text.Text = $"{loc["ViewerLocalMd5Label"],-5} : {(string.IsNullOrWhiteSpace(item.Md5Checksum) ? loc["ViewerComputedOnSync"] : item.Md5Checksum)}";
         DetailCloudMd5Text.Text = $"Cloud : {(string.IsNullOrWhiteSpace(item.CloudMd5Checksum) ? "--" : item.CloudMd5Checksum)}";
 
         bool hasProxyOnDisk = !string.IsNullOrWhiteSpace(item.LocalProxyPath) && File.Exists(item.LocalProxyPath);
@@ -186,21 +189,22 @@ public sealed partial class MediaViewerOverlay : UserControl
     {
         _suppressComboEvent = true;
         PlaybackQualityCombo.Items.Clear();
+        var loc = LocalizationService.Instance;
 
         if (item.IsVideo && hasProxyOnDisk && !string.IsNullOrWhiteSpace(originalVideoPath))
         {
-            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Proxy Cepat (.LRF / .LRV)", Tag = "LocalProxy" });
-            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Resolusi Asli (.MP4 / .MOV)", Tag = "LocalOriginal" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = loc["ViewerQualityLocalProxy"], Tag = "LocalProxy" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = loc["ViewerQualityLocalOrig"], Tag = "LocalOriginal" });
             PlaybackQualityCombo.SelectedIndex = 0;
             PlaybackQualityCombo.Visibility = Visibility.Visible;
             OriginalSourceBadge.Visibility = Visibility.Collapsed;
         }
         else if (isCloudStreamVideo)
         {
-            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Otomatis (Adaptif)", Tag = "Auto" });
-            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Hemat Data (-95%)", Tag = "DataSaver" });
-            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Standar (Buffer Ekstra)", Tag = "StandardBuffered" });
-            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = "Stream: Asli (Raw 2.7K / 4K)", Tag = "Original" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = loc["ViewerQualityStreamAuto"], Tag = "Auto" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = loc["ViewerQualityStreamSaver"], Tag = "DataSaver" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = loc["ViewerQualityStreamStandard"], Tag = "StandardBuffered" });
+            PlaybackQualityCombo.Items.Add(new ComboBoxItem { Content = loc["ViewerQualityStreamOriginal"], Tag = "Original" });
 
             var savedQuality = _viewModel?.Settings.CloudStreamQuality ?? CloudStreamQuality.Auto;
             PlaybackQualityCombo.SelectedIndex = savedQuality switch
@@ -338,7 +342,7 @@ public sealed partial class MediaViewerOverlay : UserControl
                 var acc = ResolveCloudAccount(item);
                 if (acc is not null && !string.IsNullOrWhiteSpace(item.CloudFileId))
                 {
-                    CloudOnlyNoticeText.Text = "Memuat foto resolusi penuh dari Google Drive...";
+                    CloudOnlyNoticeText.Text = LocalizationService.Instance["ViewerLoadingFullPhoto"];
                     CloudOnlyNotice.Visibility = Visibility.Visible;
 
                     string? downloadedPhoto = await Task.Run(
@@ -407,8 +411,8 @@ public sealed partial class MediaViewerOverlay : UserControl
             VideoPlayer.Visibility = Visibility.Collapsed;
             StillPreviewImage.Visibility = Visibility.Visible;
             CloudOnlyNoticeText.Text = cloudAcc is null
-                ? "Akun Google Drive sumber tidak terhubung."
-                : "ID berkas Google Drive belum tersinkron penuh — silakan klik Segarkan di menu Akun.";
+                ? LocalizationService.Instance["ViewerSourceAccountDisconnected"]
+                : LocalizationService.Instance["ViewerDriveIdNotSynced"];
             CloudOnlyNotice.Visibility = Visibility.Visible;
         }
     }
@@ -444,7 +448,7 @@ public sealed partial class MediaViewerOverlay : UserControl
             // 2. For Auto or StandardBuffered: first check if a lightweight companion proxy (.LRV / .LRF) exists in Google Drive
             if (quality is CloudStreamQuality.Auto or CloudStreamQuality.StandardBuffered)
             {
-                CloudOnlyNoticeText.Text = $"Menghubungkan stream dari Google Drive ({cloudAcc.Email})...";
+                CloudOnlyNoticeText.Text = LocalizationService.Instance.Format("ViewerConnectingAccountStreamFormat", cloudAcc.Email);
                 var cloudProxy = await Task.Run(
                     () => _viewModel.CloudStreams.TryFindCompanionProxyFileAsync(cloudAcc, item.CloudFileId!, item.BaseName, ct),
                     ct);
@@ -453,7 +457,7 @@ public sealed partial class MediaViewerOverlay : UserControl
 
                 if (cloudProxy is { SizeBytes: > 0 } proxyInfo)
                 {
-                    CloudOnlyNoticeText.Text = $"Memutar Proxy Ringan Cloud ({UnifiedFootageItem.FormatBytes(proxyInfo.SizeBytes)})...";
+                    CloudOnlyNoticeText.Text = LocalizationService.Instance.Format("ViewerPlayingCloudProxyFormat", UnifiedFootageItem.FormatBytes(proxyInfo.SizeBytes));
                     _activeCloudStream = new GoogleDriveSeekableStream(
                         _viewModel.CloudStreams,
                         cloudAcc,
@@ -477,7 +481,7 @@ public sealed partial class MediaViewerOverlay : UserControl
             // 3. Auto Mode Network Speed Probe vs Video Bitrate
             if (quality == CloudStreamQuality.Auto)
             {
-                CloudOnlyNoticeText.Text = "Mengukur kecepatan jaringan & menyiapkan buffer Cloud...";
+                CloudOnlyNoticeText.Text = LocalizationService.Instance["ViewerMeasuringNetSpeed"];
                 var candidateStream = new GoogleDriveSeekableStream(
                     _viewModel.CloudStreams,
                     cloudAcc,
@@ -494,7 +498,7 @@ public sealed partial class MediaViewerOverlay : UserControl
                     {
                         if (_currentItem?.UniqueKey == item.UniqueKey)
                         {
-                            CloudOnlyNoticeText.Text = $"Menyiapkan buffer adaptif... {pct}%";
+                            CloudOnlyNoticeText.Text = LocalizationService.Instance.Format("ViewerPreparingAdaptiveBufferFormat", pct);
                         }
                     }),
                     ct), ct);
@@ -513,7 +517,7 @@ public sealed partial class MediaViewerOverlay : UserControl
                 if (netBytesPerSec > 10_000 && clipBytesPerSec > 1_500_000 && netBytesPerSec < (clipBytesPerSec * 0.72))
                 {
                     candidateStream.Dispose();
-                    string reason = $"Koneksi ({UnifiedFootageItem.FormatBytes((long)netBytesPerSec)}/dtk) di bawah bitrate asli — Mode Hemat Data Aktif";
+                    string reason = LocalizationService.Instance.Format("ViewerAutoDataSaverReasonFormat", UnifiedFootageItem.FormatBytes((long)netBytesPerSec));
                     bool switched = await TryStartDataSaverKeyframeStreamAsync(item, cloudAcc, reason, ct);
                     if (switched) return;
 
@@ -551,7 +555,7 @@ public sealed partial class MediaViewerOverlay : UserControl
                     {
                         if (_currentItem?.UniqueKey == item.UniqueKey)
                         {
-                            CloudOnlyNoticeText.Text = $"Memuat buffer halus ({UnifiedFootageItem.FormatBytes(prebufferBytes)})... {pct}%";
+                            CloudOnlyNoticeText.Text = LocalizationService.Instance.Format("ViewerLoadingSmoothBufferFormat", UnifiedFootageItem.FormatBytes(prebufferBytes), pct);
                         }
                     }),
                     ct), ct);
@@ -561,7 +565,7 @@ public sealed partial class MediaViewerOverlay : UserControl
             else
             {
                 // 5. Original Raw Mode: Fast 4 MB warm + 4-lane parallel HTTP/2 streaming
-                CloudOnlyNoticeText.Text = $"Streaming kualitas asli ({item.ResolutionBadge}) dari Google Drive...";
+                CloudOnlyNoticeText.Text = LocalizationService.Instance.Format("ViewerStreamingOriginalFormat", item.ResolutionBadge);
                 _activeCloudStream = new GoogleDriveSeekableStream(
                     _viewModel.CloudStreams,
                     cloudAcc,
@@ -593,7 +597,7 @@ public sealed partial class MediaViewerOverlay : UserControl
         }
         catch (Exception ex)
         {
-            CloudOnlyNoticeText.Text = $"Gagal menyiapkan stream Cloud: {ex.Message}";
+            CloudOnlyNoticeText.Text = LocalizationService.Instance.Format("ViewerStreamErrorFormat", ex.Message);
             CloudOnlyNotice.Visibility = Visibility.Visible;
         }
     }
@@ -606,7 +610,7 @@ public sealed partial class MediaViewerOverlay : UserControl
     {
         if (_viewModel is null) return false;
 
-        CloudOnlyNoticeText.Text = autoSwitchedReason ?? "Menyiapkan stream Hemat Data (-95% kuota)...";
+        CloudOnlyNoticeText.Text = autoSwitchedReason ?? LocalizationService.Instance["ViewerPreparingDataSaver"];
         CloudOnlyNotice.Visibility = Visibility.Visible;
 
         var index = await Task.Run(
@@ -640,7 +644,11 @@ public sealed partial class MediaViewerOverlay : UserControl
             : 95;
 
         CloudOnlyNoticeText.Text = autoSwitchedReason ??
-            $"Mode Hemat Data Aktif ({UnifiedFootageItem.FormatBytes(plan.TotalCloudPayloadBytes)} vs {item.FormattedSize}, hemat {savedPct}%)";
+            LocalizationService.Instance.Format(
+                "ViewerDataSaverActiveFormat",
+                UnifiedFootageItem.FormatBytes(plan.TotalCloudPayloadBytes),
+                item.FormattedSize,
+                savedPct);
         _keepNoticeBrieflyOnOpen = true;
 
         _activeKeyframeStream = kfStream;
@@ -834,7 +842,9 @@ public sealed partial class MediaViewerOverlay : UserControl
         HudDistText.Text = frame.DistanceMeters.HasValue ? $"DIST (D): {frame.DistanceMeters.Value:0.0} m" : "DIST (D): --";
         HudSpeedText.Text = frame.SpeedMps.HasValue ? $"SPD (DS): {frame.SpeedMps.Value:0.0} m/s" : "SPD (DS): --";
         HudVertSpeedText.Text = frame.VerticalSpeedMps.HasValue ? $"V-SPD (HS): {frame.VerticalSpeedMps.Value:0.0} m/s" : "V-SPD (HS): --";
-        HudGpsText.Text = frame.HasGps ? $"GPS: {frame.Latitude:0.00000}, {frame.Longitude:0.00000}" : "GPS: Tidak tersedia";
+        HudGpsText.Text = frame.HasGps
+            ? $"GPS: {frame.Latitude:0.00000}, {frame.Longitude:0.00000}"
+            : LocalizationService.Instance["ViewerGpsUnavailable"];
 
         string iso = frame.Iso.HasValue ? $"ISO {frame.Iso.Value}" : "ISO --";
         string sh = !string.IsNullOrWhiteSpace(frame.Shutter) ? frame.Shutter : "--";

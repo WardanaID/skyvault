@@ -40,9 +40,9 @@
                             <TextBlock Text="{x:Bind ViewModel.Loc.SettingsTheme, Mode=OneWay}" VerticalAlignment="Center" FontWeight="SemiBold" />
                         </StackPanel>
                         <ComboBox x:Name="ThemeCombo" Grid.Column="1" Width="240" SelectionChanged="OnThemeChanged">
-                            <ComboBoxItem Content="Gelap Sinematik (Mica)" Tag="Dark" />
-                            <ComboBoxItem Content="Terang (Light Mica)" Tag="Light" />
-                            <ComboBoxItem Content="Ikuti Sistem Windows" Tag="System" />
+                            <ComboBoxItem x:Name="ThemeDarkItem" Content="{x:Bind ViewModel.Loc.ThemeDark, Mode=OneWay}" Tag="Dark" />
+                            <ComboBoxItem x:Name="ThemeLightItem" Content="{x:Bind ViewModel.Loc.ThemeLight, Mode=OneWay}" Tag="Light" />
+                            <ComboBoxItem x:Name="ThemeSystemItem" Content="{x:Bind ViewModel.Loc.ThemeSystem, Mode=OneWay}" Tag="System" />
                         </ComboBox>
                     </Grid>
 
@@ -56,19 +56,19 @@
                         <StackPanel Spacing="3">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <ic:VaultIcon Symbol="Cloud" FontSize="18" Foreground="{ThemeResource VaultAccentBrush}" />
-                                <TextBlock Text="Kualitas Streaming Cloud Default" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsCloudQualityTitle, Mode=OneWay}" VerticalAlignment="Center" FontWeight="SemiBold" />
                             </StackPanel>
-                            <TextBlock Text="Otomatis mendeteksi kecepatan internet, atau pilih Hemat Data (-95% kuota) untuk jaringan lambat."
+                            <TextBlock Text="{x:Bind ViewModel.Loc.SettingsCloudQualityDesc, Mode=OneWay}"
                                        FontSize="12"
                                        Margin="28,0,12,0"
                                        TextWrapping="Wrap"
                                        Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                         </StackPanel>
                         <ComboBox x:Name="CloudQualityCombo" Grid.Column="1" Width="240" VerticalAlignment="Center" SelectionChanged="OnCloudQualityChanged">
-                            <ComboBoxItem Content="Otomatis (Adaptif Jaringan)" Tag="Auto" />
-                            <ComboBoxItem Content="Hemat Data (-95% Kuota)" Tag="DataSaver" />
-                            <ComboBoxItem Content="Standar (Buffer Ekstra)" Tag="StandardBuffered" />
-                            <ComboBoxItem Content="Asli (Raw 2.7K / 4K)" Tag="Original" />
+                            <ComboBoxItem x:Name="QualityAutoItem" Content="{x:Bind ViewModel.Loc.QualityAuto, Mode=OneWay}" Tag="Auto" />
+                            <ComboBoxItem x:Name="QualityDataSaverItem" Content="{x:Bind ViewModel.Loc.QualityDataSaver, Mode=OneWay}" Tag="DataSaver" />
+                            <ComboBoxItem x:Name="QualityStandardItem" Content="{x:Bind ViewModel.Loc.QualityStandard, Mode=OneWay}" Tag="StandardBuffered" />
+                            <ComboBoxItem x:Name="QualityOriginalItem" Content="{x:Bind ViewModel.Loc.QualityOriginal, Mode=OneWay}" Tag="Original" />
                         </ComboBox>
                     </Grid>
                 </StackPanel>
@@ -111,7 +111,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <ic:VaultIcon Symbol="ArrowDownload" FontSize="18" Foreground="{ThemeResource VaultEmeraldBrush}" />
                             <StackPanel Spacing="2">
-                                <TextBlock Text="Pembaruan Aplikasi Otomatis (GitHub Releases)" FontWeight="Bold" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsAutoUpdateTitle, Mode=OneWay}" FontWeight="Bold" />
                                 <TextBlock Text="{x:Bind ViewModel.CurrentAppVersionDisplay, Mode=OneWay}"
                                            FontSize="12"
                                            Foreground="{ThemeResource VaultSecondaryTextBrush}" />
@@ -125,13 +125,13 @@
                                 Style="{StaticResource VaultPrimaryButtonStyle}">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <ic:VaultIcon Symbol="ArrowSync" FontSize="13" />
-                                <TextBlock x:Name="CheckUpdateNowBtnText" Text="Periksa Pembaruan" />
+                                <TextBlock x:Name="CheckUpdateNowBtnText" Text="{x:Bind ViewModel.Loc.SettingsCheckUpdateBtn, Mode=OneWay}" />
                             </StackPanel>
                         </Button>
                     </Grid>
 
                     <CheckBox x:Name="AutoCheckUpdatesBox"
-                              Content="Periksa pembaruan rilis baru secara otomatis saat aplikasi dibuka"
+                              Content="{x:Bind ViewModel.Loc.SettingsAutoCheckUpdates, Mode=OneWay}"
                               Checked="OnToggleChanged"
                               Unchecked="OnToggleChanged" />
                 </StackPanel>
@@ -142,10 +142,10 @@
                 <StackPanel Spacing="12">
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <ic:VaultIcon Symbol="Info" FontSize="18" Foreground="{ThemeResource VaultAccentBrush}" />
-                        <TextBlock Text="Log Error &amp; Diagnostik Sistem" FontWeight="Bold" />
+                        <TextBlock Text="{x:Bind ViewModel.Loc.SettingsDiagTitle, Mode=OneWay}" FontWeight="Bold" />
                     </StackPanel>
 
-                    <TextBlock Text="Seluruh riwayat koneksi API Google Drive, percobaan ulang otomatis (retry), dan detail penuh respons server disimpan secara otomatis agar mudah disalin jika terjadi kendala."
+                    <TextBlock Text="{x:Bind ViewModel.Loc.SettingsDiagDesc, Mode=OneWay}"
                                FontSize="12"
                                TextWrapping="Wrap"
                                Foreground="{ThemeResource VaultSecondaryTextBrush}" />
@@ -154,14 +154,14 @@
                         <Button Click="OnCopyErrorLogsClicked" Style="{StaticResource VaultPrimaryButtonStyle}">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <ic:VaultIcon Symbol="Copy" FontSize="14" />
-                                <TextBlock Text="Salin Semua Log Error" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsCopyErrorLogsBtn, Mode=OneWay}" />
                             </StackPanel>
                         </Button>
 
                         <Button Click="OnOpenDiagnosticsDialogClicked" Style="{StaticResource VaultSubtleButtonStyle}">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <ic:VaultIcon Symbol="Open" FontSize="14" />
-                                <TextBlock Text="Buka Penampil Log Lengkap" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsOpenFullLogViewerBtn, Mode=OneWay}" />
                             </StackPanel>
                         </Button>
                     </StackPanel>

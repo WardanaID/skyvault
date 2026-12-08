@@ -2,6 +2,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Services;
 
 namespace SkyVault.App;
@@ -70,9 +71,10 @@ public partial class App : Application
                 await ViewModel.ScanAllSourcesAndRebuildTimelineAsync().ConfigureAwait(false);
                 if (wasAdded && ViewModel.PrimarySdCard is { } sd)
                 {
+                    var loc = LocalizationService.Instance;
                     _trayService.ShowNotification(
-                        "Kartu Memori Drone Terdeteksi",
-                        $"{sd.DisplayTitle}: {sd.PendingClips} klip belum di-upload, {sd.SyncedClips} sudah aman di Cloud.");
+                        loc["SdDetectedTitle"],
+                        loc.Format("SdDetectedBodyFormat", sd.DisplayTitle, sd.PendingClips, sd.SyncedClips));
                 }
             };
             _deviceWatcher.Start();
@@ -94,7 +96,7 @@ public partial class App : Application
         e.Handled = true;
         try
         {
-            ViewModel?.RaiseToast($"Terjadi kendala antarmuka (tersimpan di Log Error): {e.Message}");
+            ViewModel?.RaiseToast(LocalizationService.Instance.Format("UiErrorToastFormat", e.Message));
         }
         catch
         {

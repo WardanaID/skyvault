@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ic="using:SkyVault.App.Controls"
+    xmlns:loc="using:SkyVault.Core.Localization"
     xmlns:models="using:SkyVault.Core.Models">
 
     <ScrollViewer Padding="26,18,26,32" VerticalScrollBarVisibility="Auto">
@@ -27,14 +28,14 @@
                     <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnOpenOAuthWizardClicked">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <ic:VaultIcon Symbol="Key" FontSize="14" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-                            <TextBlock Text="OAuth Kustom (JSON)" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnCustomOAuthJson, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
                     <Button x:Name="OneClickConnectBtn" Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnOneClickRcloneConnectClicked">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <ic:VaultIcon Symbol="Flash" FontSize="14" />
-                            <TextBlock Text="Hubungkan Google Drive (1-Klik)" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnConnectOneClick, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -51,7 +52,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <ProgressRing IsActive="True" Width="18" Height="18" />
                     <TextBlock x:Name="ConnectingStatusText"
-                               Text="Selesaikan login pada jendela browser yang terbuka..."
+                               Text="{x:Bind ViewModel.Loc.AccountsBrowserLoginHint, Mode=OneWay}"
                                VerticalAlignment="Center"
                                FontSize="13" />
                 </StackPanel>
@@ -63,10 +64,10 @@
                 <StackPanel Spacing="14">
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <ic:VaultIcon Symbol="Cloud" FontSize="20" Foreground="{ThemeResource VaultAccentBrush}" />
-                        <TextBlock Text="Mulai Hubungkan Akun Google Drive" FontSize="16" FontWeight="SemiBold" />
+                        <TextBlock Text="{x:Bind ViewModel.Loc.AccountsEmptyTitle, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" />
                     </StackPanel>
 
-                    <TextBlock Text="Direkomendasikan: Gunakan tombol Login 1-Klik di bawah (ditenagai engine Rclone Terverifikasi Google). Kamu tidak perlu membuat project Google Cloud Console, tidak perlu file credentials.json, bebas menghubungkan banyak akun Gmail, dan token tidak kedaluwarsa setiap 7 hari."
+                    <TextBlock Text="{x:Bind ViewModel.Loc.AccountsEmptyRecommendation, Mode=OneWay}"
                                Foreground="{ThemeResource VaultSecondaryTextBrush}"
                                TextWrapping="Wrap" />
 
@@ -74,14 +75,14 @@
                         <Button Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnOneClickRcloneConnectClicked">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ic:VaultIcon Symbol="Flash" FontSize="14" />
-                                <TextBlock Text="Hubungkan Akun Google (1-Klik Tanpa JSON)" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.BtnConnectOneClickNoJson, Mode=OneWay}" />
                             </StackPanel>
                         </Button>
 
                         <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnOpenOAuthWizardClicked">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <ic:VaultIcon Symbol="Key" FontSize="14" />
-                                <TextBlock Text="Gunakan OAuth Kustom (credentials.json)" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.BtnUseCustomOAuthFile, Mode=OneWay}" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -118,7 +119,7 @@
                                             <TextBlock Text="{x:Bind Email}" FontSize="16" FontWeight="Bold" />
 
                                             <Border Padding="7,2" CornerRadius="8" Background="#3338BDF8">
-                                                <TextBlock Text="{x:Bind ProviderBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource VaultAccentBrush}" />
+                                                <TextBlock Text="{x:Bind ProviderBadgeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource VaultAccentBrush}" />
                                             </Border>
 
                                             <Border Padding="8,2"
@@ -127,7 +128,7 @@
                                                     Visibility="{x:Bind IsActiveUploadTarget, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                                     <ic:VaultIcon Symbol="Star" FontSize="10" Foreground="White" />
-                                                    <TextBlock Text="TARGET UPLOAD AKTIF" FontSize="10" FontWeight="Bold" Foreground="White" />
+                                                    <TextBlock Text="{x:Bind loc:LocalizationService.Instance.ActiveUploadTarget, Mode=OneWay}" FontSize="10" FontWeight="Bold" Foreground="White" />
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
@@ -139,7 +140,7 @@
                                                 Tag="{x:Bind}"
                                                 Click="OnSetActiveAccountClicked"
                                                 Visibility="{x:Bind IsActiveUploadTarget, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
-                                            <TextBlock Text="Jadikan Target Upload" />
+                                            <TextBlock Text="{x:Bind loc:LocalizationService.Instance.BtnSetActiveTarget, Mode=OneWay}" />
                                         </Button>
 
                                         <Button Style="{StaticResource VaultSubtleButtonStyle}"
@@ -147,13 +148,13 @@
                                                 Click="OnSyncAccountIndexClicked">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <ic:VaultIcon Symbol="ArrowSync" FontSize="13" />
-                                                <TextBlock Text="Sinkronkan Indeks" />
+                                                <TextBlock Text="{x:Bind loc:LocalizationService.Instance.BtnSyncCloudIndex, Mode=OneWay}" />
                                             </StackPanel>
                                         </Button>
 
                                         <Button Tag="{x:Bind}"
                                                 Click="OnDisconnectAccountClicked"
-                                                ToolTipService.ToolTip="Putuskan akun ini">
+                                                ToolTipService.ToolTip="{x:Bind loc:LocalizationService.Instance.TooltipDisconnectAccount, Mode=OneWay}">
                                             <ic:VaultIcon Symbol="Delete" FontSize="13" />
                                         </Button>
                                     </StackPanel>
@@ -161,7 +162,7 @@
 
                                 <StackPanel Spacing="6">
                                     <Grid>
-                                        <TextBlock Text="Penyimpanan Google Drive" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                        <TextBlock Text="{x:Bind loc:LocalizationService.Instance.AccountsQuotaLabel, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                                         <TextBlock HorizontalAlignment="Right"
                                                    Text="{x:Bind FormattedQuotaSummary, Mode=OneWay}"
                                                    FontSize="12"
@@ -181,17 +182,17 @@
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <ic:VaultIcon Symbol="Folder" FontSize="14" Foreground="{ThemeResource VaultAccentBrush}" />
                                         <TextBlock FontSize="13" VerticalAlignment="Center">
-                                            <Run Text="Folder Utama Drone: /" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                            <Run Text="{x:Bind loc:LocalizationService.Instance.AccountsDroneRootPrefix, Mode=OneWay}" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                                             <Run Text="{x:Bind RootFolderName, Mode=OneWay}" FontWeight="SemiBold" />
                                         </TextBlock>
                                         <Button Padding="8,3" Tag="{x:Bind}" Click="OnChangeRootFolderClicked">
-                                            <TextBlock Text="Ubah Nama Folder" FontSize="11" />
+                                            <TextBlock Text="{x:Bind loc:LocalizationService.Instance.BtnRenameFolder, Mode=OneWay}" FontSize="11" />
                                         </Button>
                                     </StackPanel>
 
                                     <TextBlock Grid.Column="1" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource VaultSecondaryTextBrush}">
                                         <Run Text="{x:Bind IndexedClipCount, Mode=OneWay}" FontWeight="Bold" />
-                                        <Run Text=" klip terdata di indeks lokal" />
+                                        <Run Text="{x:Bind loc:LocalizationService.Instance.AccountsIndexedClipsSuffix, Mode=OneWay}" />
                                     </TextBlock>
                                 </Grid>
                             </StackPanel>

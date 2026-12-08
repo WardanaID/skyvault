@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using SkyVault.Core.Localization;
 
 namespace SkyVault.App.Helpers;
 
@@ -34,29 +35,40 @@ public static class NativeFileDialogs
         [MarshalAs(UnmanagedType.LPWStr)] public string pszSpec;
     }
 
-    public static string? PickFolder(IntPtr ownerHwnd, string title = "Pilih Folder")
+    public static string? PickFolder(IntPtr ownerHwnd, string? title = null)
     {
-        return ShowDialogInternal(ownerHwnd, title, pickFolder: true, null);
+        string effectiveTitle = string.IsNullOrWhiteSpace(title)
+            ? LocalizationService.Instance["PickFolderDefaultTitle"]
+            : title;
+        return ShowDialogInternal(ownerHwnd, effectiveTitle, pickFolder: true, null);
     }
 
-    public static string? PickJsonFile(IntPtr ownerHwnd, string title = "Pilih File credentials.json")
+    public static string? PickJsonFile(IntPtr ownerHwnd, string? title = null)
     {
+        var loc = LocalizationService.Instance;
+        string effectiveTitle = string.IsNullOrWhiteSpace(title)
+            ? loc["OAuthDlgPickJsonTitle"]
+            : title;
         var specs = new[]
         {
-            new COMDLG_FILTERSPEC { pszName = "JSON Credentials (*.json)", pszSpec = "*.json" },
-            new COMDLG_FILTERSPEC { pszName = "Semua File (*.*)", pszSpec = "*.*" }
+            new COMDLG_FILTERSPEC { pszName = loc["FileFilterJson"], pszSpec = "*.json" },
+            new COMDLG_FILTERSPEC { pszName = loc["FileFilterAllFiles"], pszSpec = "*.*" }
         };
-        return ShowDialogInternal(ownerHwnd, title, pickFolder: false, specs);
+        return ShowDialogInternal(ownerHwnd, effectiveTitle, pickFolder: false, specs);
     }
 
-    public static string? PickAnyFile(IntPtr ownerHwnd, string title = "Pilih File untuk Di-upload ke Google Drive")
+    public static string? PickAnyFile(IntPtr ownerHwnd, string? title = null)
     {
+        var loc = LocalizationService.Instance;
+        string effectiveTitle = string.IsNullOrWhiteSpace(title)
+            ? loc["ExplorerPickUploadFileTitle"]
+            : title;
         var specs = new[]
         {
-            new COMDLG_FILTERSPEC { pszName = "Semua File (*.*)", pszSpec = "*.*" },
-            new COMDLG_FILTERSPEC { pszName = "Media Drone (*.mp4;*.mov;*.jpg;*.dng;*.srt)", pszSpec = "*.mp4;*.mov;*.jpg;*.jpeg;*.dng;*.srt" }
+            new COMDLG_FILTERSPEC { pszName = loc["FileFilterAllFiles"], pszSpec = "*.*" },
+            new COMDLG_FILTERSPEC { pszName = loc["FileFilterDroneMedia"], pszSpec = "*.mp4;*.mov;*.jpg;*.jpeg;*.dng;*.srt" }
         };
-        return ShowDialogInternal(ownerHwnd, title, pickFolder: false, specs);
+        return ShowDialogInternal(ownerHwnd, effectiveTitle, pickFolder: false, specs);
     }
 
     /// <summary>

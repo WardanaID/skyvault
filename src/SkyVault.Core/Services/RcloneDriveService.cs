@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using SkyVault.Core.Data;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
@@ -165,7 +166,10 @@ public sealed partial class RcloneDriveService
                 return refreshedToken;
             }
 
-            throw new InvalidOperationException($"Token akses untuk akun '{remoteName}' tidak ditemukan atau kedaluwarsa. Silakan tautkan ulang akun Google Drive.");
+            throw new InvalidOperationException(
+                LocalizationService.Instance.IsIndonesian
+                    ? $"Token akses untuk akun '{remoteName}' tidak ditemukan atau kedaluwarsa. Silakan tautkan ulang akun Google Drive."
+                    : $"Access token for account '{remoteName}' is missing or expired. Please reconnect the Google Drive account.");
         }
         finally
         {
@@ -224,7 +228,10 @@ public sealed partial class RcloneDriveService
 
         if (string.IsNullOrWhiteSpace(tokenJson))
         {
-            throw new InvalidOperationException("Otorisasi Google Drive dibatalkan atau gagal memperoleh token dari browser.");
+            throw new InvalidOperationException(
+                LocalizationService.Instance.IsIndonesian
+                    ? "Otorisasi Google Drive dibatalkan atau gagal memperoleh token dari browser."
+                    : "Google Drive authorization was cancelled or failed to retrieve token from browser.");
         }
 
         using var tokenDoc = JsonDocument.Parse(tokenJson);
@@ -561,7 +568,10 @@ public sealed partial class RcloneDriveService
 
         if (exit != 0)
         {
-            throw new IOException($"Gagal membuka folder Google Drive: {err}");
+            throw new IOException(
+                LocalizationService.Instance.IsIndonesian
+                    ? $"Gagal membuka folder Google Drive: {err}"
+                    : $"Failed to open Google Drive folder: {err}");
         }
 
         var items = new List<DriveExplorerItem>();
@@ -626,7 +636,13 @@ public sealed partial class RcloneDriveService
             ["mkdir", target, "--config", _configPath],
             cancellationToken).ConfigureAwait(false);
 
-        if (exit != 0) throw new IOException($"Gagal membuat folder: {err}");
+        if (exit != 0)
+        {
+            throw new IOException(
+                LocalizationService.Instance.IsIndonesian
+                    ? $"Gagal membuat folder: {err}"
+                    : $"Failed to create folder: {err}");
+        }
     }
 
     public async Task RenameEntryAsync(
@@ -645,7 +661,13 @@ public sealed partial class RcloneDriveService
             ["moveto", $"{account.AccountId}:{oldRel}", $"{account.AccountId}:{newRel}", "--config", _configPath],
             cancellationToken).ConfigureAwait(false);
 
-        if (exit != 0) throw new IOException($"Gagal mengganti nama: {err}");
+        if (exit != 0)
+        {
+            throw new IOException(
+                LocalizationService.Instance.IsIndonesian
+                    ? $"Gagal mengganti nama: {err}"
+                    : $"Failed to rename item: {err}");
+        }
     }
 
     public async Task DeleteEntryAsync(
@@ -662,7 +684,13 @@ public sealed partial class RcloneDriveService
             [cmd, $"{account.AccountId}:{rel}", "--config", _configPath],
             cancellationToken).ConfigureAwait(false);
 
-        if (exit != 0) throw new IOException($"Gagal menghapus item di Google Drive: {err}");
+        if (exit != 0)
+        {
+            throw new IOException(
+                LocalizationService.Instance.IsIndonesian
+                    ? $"Gagal menghapus item di Google Drive: {err}"
+                    : $"Failed to delete item on Google Drive: {err}");
+        }
     }
 
     public async Task DownloadEntryToLocalFolderAsync(
@@ -914,7 +942,10 @@ public sealed partial class RcloneDriveService
             if (proc.ExitCode != 0)
             {
                 ct.ThrowIfCancellationRequested();
-                throw new IOException($"Rclone transfer gagal (kode {proc.ExitCode}): {errorTail}");
+                throw new IOException(
+                    LocalizationService.Instance.IsIndonesian
+                        ? $"Rclone transfer gagal (kode {proc.ExitCode}): {errorTail}"
+                        : $"Rclone transfer failed (code {proc.ExitCode}): {errorTail}");
             }
         }
         finally

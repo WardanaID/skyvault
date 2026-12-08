@@ -70,9 +70,28 @@ public sealed partial class TelemetryMiniMapControl : UserControl
     {
         InitializeComponent();
         ActualThemeChanged += OnControlActualThemeChanged;
+        Loaded += OnControlLoaded;
         Unloaded += OnControlUnloaded;
         UpdateCursorSafe(InputSystemCursorShape.Hand);
         UpdateLocalizedLabels();
+        ApplyExpandedChromeState();
+    }
+
+    private void OnControlLoaded(object sender, RoutedEventArgs e)
+    {
+        LocalizationService.Instance.PropertyChanged -= OnLocalizationChanged;
+        LocalizationService.Instance.PropertyChanged += OnLocalizationChanged;
+        UpdateLocalizedLabels();
+        ApplyExpandedChromeState();
+    }
+
+    private void OnLocalizationChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            UpdateLocalizedLabels();
+            ApplyExpandedChromeState();
+        });
     }
 
     public void SetTrajectory(DroneTrajectorySummary trajectory, TimeSpan initialPosition)
@@ -264,6 +283,22 @@ public sealed partial class TelemetryMiniMapControl : UserControl
         LayerModeText.Text = _mapStyle == TelemetryMapStyle.Satellite
             ? (isId ? "Satelit" : "Satellite")
             : (isId ? "Peta" : "Street");
+
+        ToolTipService.SetToolTip(
+            LayerToggleBtn,
+            isId ? "Ganti Tampilan Peta (Satelit / Peta Jalan)" : "Switch Map Layer (Satellite / Street)");
+        ToolTipService.SetToolTip(
+            ResetViewBtn,
+            isId ? "Pusatkan & paskan seluruh lintasan" : "Center & fit full flight path");
+        ToolTipService.SetToolTip(
+            CollapseMapBtn,
+            isId ? "Perkecil jendela peta" : "Collapse map window");
+        ToolTipService.SetToolTip(
+            ZoomInBtn,
+            isId ? "Perbesar Zoom (+)" : "Zoom In (+)");
+        ToolTipService.SetToolTip(
+            ZoomOutBtn,
+            isId ? "Perkecil Zoom (-)" : "Zoom Out (-)");
 
         if (_trajectory.HasValidCoordinates)
         {
@@ -905,6 +940,7 @@ public sealed partial class TelemetryMiniMapControl : UserControl
 
     private void OnControlUnloaded(object sender, RoutedEventArgs e)
     {
+        LocalizationService.Instance.PropertyChanged -= OnLocalizationChanged;
         StopSizeAnimation();
         ResetTileSession();
     }

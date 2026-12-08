@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
@@ -180,7 +181,7 @@ public sealed class AppUpdateService
                     null,
                     null,
                     null,
-                    $"Belum ada rilis publik yang diterbitkan di GitHub Releases (versi terpasang: v{currentStr}).");
+                    LocalizationService.Instance.Format("UpdateNoPublicReleaseFormat", currentStr));
             }
 
             if (!resp.IsSuccessStatusCode)
@@ -198,7 +199,7 @@ public sealed class AppUpdateService
                     null,
                     null,
                     null,
-                    $"Gagal memeriksa pembaruan dari GitHub (HTTP {(int)resp.StatusCode}).");
+                    LocalizationService.Instance.Format("UpdateCheckHttpErrorFormat", (int)resp.StatusCode));
             }
 
             string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -224,7 +225,7 @@ public sealed class AppUpdateService
                 null,
                 null,
                 null,
-                $"Tidak dapat terhubung ke server rilis GitHub: {ex.Message}");
+                LocalizationService.Instance.Format("UpdateCheckNetworkErrorFormat", ex.Message));
         }
     }
 
@@ -293,15 +294,15 @@ public sealed class AppUpdateService
                 portableUrl,
                 checksumsUrl,
                 publishedUtc,
-                $"SkyVault sudah menggunakan versi terbaru (v{currentStr}).");
+                LocalizationService.Instance.Format("UpdateAlreadyLatestFormat", currentStr));
         }
 
         string latestStr = $"{latestVer.Major}.{latestVer.Minor}.{latestVer.Build}";
         bool hasNewer = latestVer > currentVer;
 
         string status = hasNewer
-            ? $"Pembaruan v{latestStr} tersedia (terpasang: v{currentStr})."
-            : $"SkyVault sudah menggunakan versi terbaru (v{currentStr}).";
+            ? LocalizationService.Instance.Format("UpdateNewerAvailableFormat", latestStr, currentStr)
+            : LocalizationService.Instance.Format("UpdateAlreadyLatestFormat", currentStr);
 
         return new AppUpdateCheckResult(
             hasNewer,
@@ -326,7 +327,7 @@ public sealed class AppUpdateService
     {
         if (string.IsNullOrWhiteSpace(release.InstallerDownloadUrl))
         {
-            throw new InvalidOperationException("Berkas installer (.exe) belum tersedia pada rilis ini.");
+            throw new InvalidOperationException(LocalizationService.Instance["UpdateInstallerMissing"]);
         }
 
         Directory.CreateDirectory(_updatesStagingDir);
@@ -339,7 +340,7 @@ public sealed class AppUpdateService
 
         try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
 
-        progress?.Report(new UpdateDownloadProgress(0, release.InstallerSizeBytes, 0, "Menghubungi server unduhan GitHub Releases..."));
+        progress?.Report(new UpdateDownloadProgress(0, release.InstallerSizeBytes, 0, LocalizationService.Instance["UpdateConnectingDownload"]));
 
         using (var req = new HttpRequestMessage(HttpMethod.Get, release.InstallerDownloadUrl))
         {
@@ -374,7 +375,11 @@ public sealed class AppUpdateService
                         downloaded,
                         totalBytes,
                         speed,
-                        $"Mengunduh pembaruan v{release.LatestVersion} ({UnifiedFootageItem.FormatBytes(downloaded)} / {UnifiedFootageItem.FormatBytes(totalBytes)})..."));
+                        LocalizationService.Instance.Format(
+                            "UpdateDownloadingProgressFormat",
+                            release.LatestVersion,
+                            UnifiedFootageItem.FormatBytes(downloaded),
+                            UnifiedFootageItem.FormatBytes(totalBytes))));
                 }
             }
         }
@@ -387,7 +392,7 @@ public sealed class AppUpdateService
             if (n < 2 || mz[0] != (byte)'M' || mz[1] != (byte)'Z')
             {
                 try { File.Delete(partPath); } catch { }
-                throw new InvalidDataException("Berkas unduhan tidak valid (bukan executable Windows yang sah).");
+                throw new InvalidDataException(LocalizationService.Instance["UpdateInvalidPeError"]);
             }
         }
 
@@ -398,7 +403,7 @@ public sealed class AppUpdateService
                 release.InstallerSizeBytes,
                 release.InstallerSizeBytes,
                 0,
-                "Memverifikasi tanda tangan integritas SHA-256..."));
+                LocalizationService.Instance["UpdateVerifyingSha256"]));
 
             using var sumReq = new HttpRequestMessage(HttpMethod.Get, release.ChecksumsDownloadUrl);
             sumReq.Headers.TryAddWithoutValidation("User-Agent", $"SkyVault-Desktop/{release.CurrentVersion}");
@@ -416,7 +421,7 @@ public sealed class AppUpdateService
                     if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
                     {
                         try { File.Delete(partPath); } catch { }
-                        throw new InvalidDataException($"Verifikasi integritas SHA-256 gagal! Unduhan kemungkinan rusak (diharapkan {expectedSha[..12]}..., diterima {actualSha[..12]}...).");
+                        throw new InvalidDataException(LocalizationService.Instance.Format("UpdateSha256MismatchFormat", expectedSha[..12], actualSha[..12]));
                     }
                 }
             }
@@ -427,7 +432,7 @@ public sealed class AppUpdateService
             release.InstallerSizeBytes,
             release.InstallerSizeBytes,
             0,
-            "Integritas terverifikasi. Menyiapkan pemasangan otomatis..."));
+            LocalizationService.Instance["UpdateIntegrityVerified"]));
 
         AppDiagnosticsLogger.LogInfo("AutoUpdate", $"Berhasil mengunduh & memverifikasi installer pembaruan v{release.LatestVersion}", fileName);
         return targetPath;
