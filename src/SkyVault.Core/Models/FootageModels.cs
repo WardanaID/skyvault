@@ -803,6 +803,7 @@ public sealed class AppSettingsModel
     public string DefaultSessionLabel { get; set; } = string.Empty;
     public CloudStreamQuality CloudStreamQuality { get; set; } = CloudStreamQuality.Auto;
     public bool AutoCheckUpdates { get; set; } = true;
+    public string LastSeenAppVersion { get; set; } = string.Empty;
 }
 
 public enum TimelineRailMarkerKind

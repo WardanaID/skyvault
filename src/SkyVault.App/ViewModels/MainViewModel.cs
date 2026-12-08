@@ -298,6 +298,31 @@ public sealed partial class MainViewModel : ObservableObject
 
     public AppUpdateCheckResult? LatestUpdateInfo { get; private set; }
 
+    // Bottom-right Post-Update Changelog Card state (positioned in BottomRightHudStack like upload card)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PostUpdateChangelogVisibility))]
+    private bool _isPostUpdateChangelogVisible;
+
+    public Visibility PostUpdateChangelogVisibility =>
+        IsPostUpdateChangelogVisible ? Visibility.Visible : Visibility.Collapsed;
+
+    [ObservableProperty]
+    private string _postUpdateChangelogHeaderText = string.Empty;
+
+    [ObservableProperty]
+    private string _postUpdateChangelogSubtitleText = string.Empty;
+
+    [ObservableProperty]
+    private string _postUpdateVersionBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _postUpdateChangelogMarkdown = string.Empty;
+
+    private PostUpdateChangelogNotification? _activePostUpdateNotification;
+    private IReadOnlyList<AppReleaseChangelogEntry> _releaseChangelogs = [];
+
+    public IReadOnlyList<AppReleaseChangelogEntry> ReleaseChangelogs => _releaseChangelogs;
+
     public event EventHandler<string>? ToastMessageRaised;
 
     public MainViewModel(DispatcherQueue dispatcher, SystemTrayService trayService)
@@ -328,6 +353,11 @@ public sealed partial class MainViewModel : ObservableObject
                 UpdatePillText = LatestUpdateInfo is { IsUpdateAvailable: true } info
                     ? Loc.Format("UpdateVersionPillFormat", info.LatestVersion)
                     : Loc["UpdateAvailablePill"];
+
+                if (_activePostUpdateNotification is { } postUpdate)
+                {
+                    ApplyPostUpdateCardTexts(postUpdate);
+                }
 
                 if (!_workerRunning)
                 {
@@ -418,6 +448,44 @@ public sealed partial class MainViewModel : ObservableObject
         });
 
         return checkResult;
+    }
+
+    public async Task<IReadOnlyList<AppReleaseChangelogEntry>> LoadReleaseChangelogsAsync(bool forceRefresh = false)
+    {
+        if (!forceRefresh && _releaseChangelogs.Count == 0)
+        {
+            _releaseChangelogs = UpdateService.GetCachedOrEmbeddedChangelogs();
+        }
+
+        var loaded = await Task.Run(() => UpdateService.FetchReleaseChangelogsAsync(forceRefresh)).ConfigureAwait(false);
+        _releaseChangelogs = loaded;
+        return loaded;
+    }
+
+    public void ShowPostUpdateChangelogCard(PostUpdateChangelogNotification notification)
+    {
+        _activePostUpdateNotification = notification;
+        ApplyPostUpdateCardTexts(notification);
+        PostUpdateVersionBadgeText = $"v{notification.CurrentVersion}";
+        PostUpdateChangelogMarkdown = string.IsNullOrWhiteSpace(notification.ReleaseNotesMarkdown)
+            ? Loc["UpdateDlgDefaultNotes"]
+            : notification.ReleaseNotesMarkdown.Trim();
+        IsPostUpdateChangelogVisible = true;
+    }
+
+    private void ApplyPostUpdateCardTexts(PostUpdateChangelogNotification notification)
+    {
+        PostUpdateChangelogHeaderText = Loc.Format("PostUpdateCardHeaderFormat", notification.CurrentVersion);
+        PostUpdateChangelogSubtitleText = !string.IsNullOrWhiteSpace(notification.PreviousVersion) &&
+                                          !string.Equals(notification.PreviousVersion, notification.CurrentVersion, StringComparison.OrdinalIgnoreCase)
+            ? Loc.Format("PostUpdateCardSubtitleFormat", notification.PreviousVersion, notification.CurrentVersion)
+            : notification.Title;
+    }
+
+    [RelayCommand]
+    public void DismissPostUpdateChangelogCard()
+    {
+        IsPostUpdateChangelogVisible = false;
     }
 
     [RelayCommand]
@@ -524,6 +592,36 @@ public sealed partial class MainViewModel : ObservableObject
 
             // Heal fallback account email/quota in background without blocking scan
             _ = Task.Run(() => HealAccountsMetadataInBackgroundAsync(accounts));
+
+            // Check whether SkyVault just started after a successful update and persist LastSeenAppVersion
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    string currentVerStr = AppUpdateService.GetCurrentVersionString();
+                    string previousSeenVer = loadedSettings.LastSeenAppVersion;
+
+                    var postUpdate = await UpdateService.TryResolvePostUpdateNotificationAsync(
+                        previousSeenVer,
+                        Program.LaunchedFromPostUpdate).ConfigureAwait(false);
+
+                    if (!string.Equals(previousSeenVer, currentVerStr, StringComparison.OrdinalIgnoreCase))
+                    {
+                        loadedSettings.LastSeenAppVersion = currentVerStr;
+                        await Database.SaveSettingsAsync(loadedSettings).ConfigureAwait(false);
+                    }
+
+                    if (postUpdate is not null)
+                    {
+                        await Task.Delay(650).ConfigureAwait(false);
+                        RunOnUi(() => ShowPostUpdateChangelogCard(postUpdate));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppDiagnosticsLogger.LogWarning("AutoUpdate", $"Gagal mengecek changelog pasca-pembaruan: {ex.Message}");
+                }
+            });
 
             if (loadedSettings.AutoCheckUpdates)
             {

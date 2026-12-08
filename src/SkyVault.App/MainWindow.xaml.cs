@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -9,6 +10,7 @@ using SkyVault.App.ViewModels;
 using SkyVault.App.Views;
 using SkyVault.Core.Models;
 using Windows.Graphics;
+using WinRT.Interop;
 
 namespace SkyVault.App;
 
@@ -52,7 +54,21 @@ public sealed partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.IsCopyWidgetVisible) or nameof(MainViewModel.CopyWidgetVisibility))
+        if (e.PropertyName is nameof(MainViewModel.IsPostUpdateChangelogVisible) or nameof(MainViewModel.PostUpdateChangelogVisibility))
+        {
+            ViewModel.RunOnUi(() =>
+            {
+                CompositionMotionHelper.SetFloatingVisibleAnimated(
+                    PostUpdateChangelogCard,
+                    ViewModel.IsPostUpdateChangelogVisible,
+                    offsetX: 16f,
+                    offsetY: 18f,
+                    hiddenScale: 0.96f,
+                    enterDurationMs: 240,
+                    exitDurationMs: 165);
+            });
+        }
+        else if (e.PropertyName is nameof(MainViewModel.IsCopyWidgetVisible) or nameof(MainViewModel.CopyWidgetVisibility))
         {
             ViewModel.RunOnUi(() =>
             {
@@ -225,6 +241,21 @@ public sealed partial class MainWindow : Window
         await dlg.ShowAsync();
     }
 
+    private async void OnOpenFullChangelogFromCardClicked(object sender, RoutedEventArgs e)
+    {
+        await ShowChangelogDialogAsync();
+    }
+
+    public async Task ShowChangelogDialogAsync()
+    {
+        if (RootGrid.XamlRoot is null) return;
+        var dlg = new Views.Dialogs.ChangelogDialog(ViewModel)
+        {
+            XamlRoot = RootGrid.XamlRoot
+        };
+        await dlg.ShowAsync();
+    }
+
     private void OnMediaOverlayCloseRequested(object? sender, UnifiedFootageItem closedItem)
     {
         MediaOverlay.Visibility = Visibility.Collapsed;
@@ -326,6 +357,35 @@ public sealed partial class MainWindow : Window
     public void RestoreFromTray()
     {
         AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized)
+        {
+            presenter.Restore();
+        }
+
+        IntPtr hwnd = WindowNative.GetWindowHandle(this);
+        if (hwnd != IntPtr.Zero)
+        {
+            if (IsIconic(hwnd))
+            {
+                ShowWindow(hwnd, SwRestore);
+            }
+            SetForegroundWindow(hwnd);
+        }
+
         Activate();
     }
+
+    private const int SwRestore = 9;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 }

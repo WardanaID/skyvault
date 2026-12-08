@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Models;
+using SkyVault.Core.Services;
 
 namespace SkyVault.App.Views;
 
@@ -10,6 +11,8 @@ public sealed partial class SettingsPage : Page
     public MainViewModel ViewModel => App.ViewModel;
     private bool _loading = true;
     private bool _checkingUpdates;
+    private bool _showFullChangelog;
+    private IReadOnlyList<AppReleaseChangelogEntry> _changelogEntries = [];
 
     public SettingsPage()
     {
@@ -27,6 +30,11 @@ public sealed partial class SettingsPage : Page
                 ? ViewModel.Loc["SettingsCheckingUpdateBtn"]
                 : ViewModel.Loc.SettingsCheckUpdateBtn;
             _loading = false;
+
+            // Populate cached/embedded changelog immediately, then refresh in background
+            _changelogEntries = ViewModel.UpdateService.GetCachedOrEmbeddedChangelogs();
+            RenderSettingsChangelog();
+            _ = LoadChangelogsInBackgroundAsync(forceRefresh: false);
         };
     }
 
@@ -78,6 +86,7 @@ public sealed partial class SettingsPage : Page
         _loading = false;
 
         ViewModel.RebuildFilteredGroupsOnUi();
+        RenderSettingsChangelog();
         await ViewModel.Database.SaveSettingsAsync(ViewModel.Settings);
     }
 
@@ -136,6 +145,98 @@ public sealed partial class SettingsPage : Page
         if (App.MainAppWindow is not null)
         {
             await App.MainAppWindow.ShowDiagnosticsLogDialogAsync();
+        }
+    }
+
+    private async Task LoadChangelogsInBackgroundAsync(bool forceRefresh)
+    {
+        ChangelogLoadingRing.IsActive = true;
+        ChangelogLoadingRing.Visibility = Visibility.Visible;
+        RefreshChangelogBtn.IsEnabled = false;
+        try
+        {
+            var entries = await ViewModel.LoadReleaseChangelogsAsync(forceRefresh);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                _changelogEntries = entries;
+                RenderSettingsChangelog();
+                if (forceRefresh)
+                {
+                    ViewModel.RaiseToast(ViewModel.Loc["SettingsChangelogRefreshedToast"]);
+                }
+            });
+        }
+        finally
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                ChangelogLoadingRing.IsActive = false;
+                ChangelogLoadingRing.Visibility = Visibility.Collapsed;
+                RefreshChangelogBtn.IsEnabled = true;
+            });
+        }
+    }
+
+    private void RenderSettingsChangelog()
+    {
+        var loc = ViewModel.Loc;
+        var primaryStyle = Application.Current.Resources.TryGetValue("VaultPrimaryButtonStyle", out object? pObj) ? pObj as Style : null;
+        var subtleStyle = Application.Current.Resources.TryGetValue("VaultSubtleButtonStyle", out object? sObj) ? sObj as Style : null;
+
+        LatestChangelogTabBtn.Style = _showFullChangelog ? subtleStyle : primaryStyle;
+        FullChangelogTabBtn.Style = _showFullChangelog ? primaryStyle : subtleStyle;
+
+        if (_changelogEntries.Count == 0)
+        {
+            ChangelogSummarySubtext.Text = loc["SettingsChangelogLoading"];
+            SettingsChangelogMarkdown.Markdown = loc["UpdateDlgDefaultNotes"];
+            return;
+        }
+
+        if (_showFullChangelog)
+        {
+            ChangelogSummarySubtext.Text = loc.Format("SettingsChangelogFullHeaderFormat", _changelogEntries.Count);
+            SettingsChangelogMarkdown.Markdown = AppUpdateService.BuildFullChangelogMarkdown(_changelogEntries);
+        }
+        else
+        {
+            var latest = _changelogEntries[0];
+            string datePart = latest.PublishedAtUtc.HasValue
+                ? $"  •  {latest.PublishedAtUtc.Value.ToLocalTime().ToString("dd MMM yyyy", loc.CurrentCulture)}"
+                : string.Empty;
+            ChangelogSummarySubtext.Text = loc.Format("SettingsChangelogLatestHeaderFormat", latest.Version, datePart);
+            SettingsChangelogMarkdown.Markdown = string.IsNullOrWhiteSpace(latest.BodyMarkdown)
+                ? loc["UpdateDlgDefaultNotes"]
+                : latest.BodyMarkdown.Trim();
+        }
+
+        ChangelogScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private void OnLatestChangelogTabClicked(object sender, RoutedEventArgs e)
+    {
+        if (!_showFullChangelog) return;
+        _showFullChangelog = false;
+        RenderSettingsChangelog();
+    }
+
+    private void OnFullChangelogTabClicked(object sender, RoutedEventArgs e)
+    {
+        if (_showFullChangelog) return;
+        _showFullChangelog = true;
+        RenderSettingsChangelog();
+    }
+
+    private async void OnRefreshChangelogClicked(object sender, RoutedEventArgs e)
+    {
+        await LoadChangelogsInBackgroundAsync(forceRefresh: true);
+    }
+
+    private async void OnOpenFullChangelogDialogClicked(object sender, RoutedEventArgs e)
+    {
+        if (App.MainAppWindow is not null)
+        {
+            await App.MainAppWindow.ShowChangelogDialogAsync();
         }
     }
 }

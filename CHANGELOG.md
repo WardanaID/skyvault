@@ -1,0 +1,44 @@
+# Changelog SkyVault
+
+Catatan lengkap perubahan, fitur baru, dan perbaikan pada setiap rilis SkyVault.
+
+## [v1.1.2] - 2026-12-08
+
+### Pembaruan Aplikasi, Instans Tunggal, & Riwayat Changelog
+- **Pencegahan Menjalankan Aplikasi Lebih dari 1 Instans (`SingleInstanceGuard`)**: Memastikan hanya satu instans SkyVault yang berjalan per sesi Windows. Membuka ulang aplikasi akan otomatis memulihkan dan memfokuskan jendela SkyVault yang sudah aktif (termasuk dari *System Tray* atau kondisi *minimized*).
+- **Jendela Progres Pembaruan Aplikasi (`UpdateProgressWindow`)**: Menggantikan *silent update* dengan jendela progres visual 4 tahap (Unduh -> Verifikasi SHA-256 -> Pasang -> Jalankan Ulang) yang tetap tampil hingga proses instalasi Inno Setup selesai sambil memantau progres pemasangan file secara *real-time*.
+- **Kartu Changelog Pasca-Update di Pojok Kanan Bawah**: Setelah pembaruan berhasil, SkyVault secara otomatis menampilkan kartu changelog versi terbaru di pojok kanan bawah (posisi dan animasi seragam dengan kartu upload) lengkap dengan tautan ke Changelog Lengkap.
+- **Changelog Versi Terbaru & Lengkap di Pengaturan**: Menambahkan bagian Catatan Rilis & Changelog di halaman Pengaturan dengan pengalih tab *Versi Terbaru* dan *Versi Lengkap* serta dialog riwayat lengkap (`ChangelogDialog`) yang menggabungkan GitHub Releases dengan `CHANGELOG.md` lokal.
+
+### Navigasi Linimasa & Media Viewer
+- **Scrubber Tanggal Linimasa & HUD Tanggal**: Menambahkan penggeser tanggal cepat di tepi kanan linimasa lengkap dengan penanda tanggal aktif untuk lompat cepat antar hari/bulan.
+- **Tata Letak Telemetri Adaptif & Transisi Geser Media**: Mencegah tumpang-tindih HUD telemetri dan minimap pada ukuran jendela kecil serta menambahkan transisi geser halus saat berpindah antar klip di Media Viewer.
+
+## [v1.1.0] - 2026-12-08
+
+### Peta Telemetri GPS Interaktif di Media Viewer
+- **Peta Lintasan Terbang Real-Time (`.SRT`)**: Menampilkan jalur penerbangan GPS, interpolasi posisi dan arah hadap (*heading*) drone secara sinkron dengan pemutaran video di pojok kiri bawah Media Viewer (`TelemetryMiniMapControl`).
+- **Kontrol Zoom, Perluasan Peta, & Tile Cache**: Mendukung mode tampilan ringkas maupun diperluas (*expandable*), zoom interaktif, *cache* ubin peta lokal (*slippy map tile cache*), serta pergeseran posisi otomatis di atas bilah kontrol pemutar video.
+
+### Manajemen Klip & Transfer
+- **Aksi Non-Destruktif "Salin ke" di Timeline**: Menyalin klip lokal maupun mengunduh-dan-menyalin klip *Cloud-Only* langsung dari Google Drive ke folder tujuan dengan pemantauan kecepatan dan progres *batch* secara *real-time*.
+- **Responsivitas Explorer & Optimasi Pemindaian**: Membuka folder tujuan di Windows Explorer di luar *STA thread* WinUI 3 agar antarmuka bebas jeda, serta melewati pemindaian ulang yang tidak perlu ketika folder tujuan berada di luar sumber terindeks.
+
+### Antarmuka, Pembaruan Aplikasi, & Lokalisasi
+- **Dukungan Markdown pada Dialog Pembaruan (`AppUpdateDialog`)**: Catatan rilis kini dirender menggunakan parser dan komponen native GitHub-Flavored Markdown (`MarkdownTextView`) lengkap dengan heading, format teks, daftar, kode, tabel, kutipan/alert, dan tautan yang dapat diklik.
+- **Animasi GPU & Tema Terang/Gelap Adaptif**: Transisi masuk/keluar berbasis GPU pada *selection pill* serta kartu HUD progres, kartu notifikasi *toast* solid beranimasi, dan penyesuaian palet warna adaptif *Light*/*Dark* di seluruh Media Viewer & HUD.
+- **Lokalisasi Penuh Indonesia & Inggris (`i18n`)**: Penyempurnaan cakupan terjemahan Bahasa Indonesia dan Bahasa Inggris secara menyeluruh di seluruh halaman, dialog, kontrol, dan layanan.
+
+## [v1.0.2] - 2026-12-03
+
+- **Preservasi Tanggal Pengambilan Asli saat Upload ke Google Drive**: Sesi Resumable Upload dan unggahan pendamping `.SRT` kini menyertakan `createdTime`, `modifiedTime`, serta metadata `appProperties` (`captureUtc` & `captureLocal`) sesuai waktu pengambilan asli footage, bukan waktu sinkronisasi.
+- **Akurasi Indeks Cloud & Prioritas Metadata**: Sinkronisasi indeks Google Drive tidak lagi menimpa waktu klip dengan `createdTime` upload server; kini memprioritaskan metadata pengambilan asli (`appProperties`, timestamp nama file kamera `DJI_`/`VID_`/`IMG_`, EXIF `imageMediaMetadata.time` untuk foto `.JPG`/`.DNG`, waktu telemetri `.SRT`, `modifiedTime` asli, serta tanggal folder arsip `yyyy-MM-dd`).
+- **Pemulihan Otomatis (Self-Healing) Klip Lama di SQLite**: Klip yang sebelumnya telanjur tercatat menggunakan tanggal sinkronisasi dipulihkan otomatis ke tanggal pengambilan aslinya saat aplikasi dijalankan (`InitializeAsync`) maupun saat indeks disinkronkan ulang (`ReplaceAccountCloudFilesAsync`).
+- **Konsistensi Staging PC & Drive Explorer**: Salinan buffer Quick Offload ke PC dan unggahan manual lewat Drive File Explorer kini mempertahankan timestamp pengambilan asli file.
+- **Pengujian Otomatis**: Menambahkan rangkaian unit test komprehensif (`TimelineCaptureTimestampTests`) untuk memvalidasi keakuratan tanggal pada berbagai skenario sinkronisasi.
+
+## [v1.0.1] - 2026-12-02
+
+- **Pembaruan Aplikasi Otomatis (GitHub Releases)**: Penambahan fitur pengecekan rilis otomatis dari GitHub Releases, verifikasi integritas `SHA256SUMS.txt`, dan installer Windows x64 Inno Setup.
+- **Perbaikan Telemetri & Geolokasi `.SRT`**: Perbaikan parsing kecepatan `HS`/`DS`, ikon status sinkronisasi grup linimasa, dan pencocokan nama lokasi otomatis (*reverse geocoding*) dari koordinat GPS `.SRT`.
+- **Galeri Linimasa, Streaming Cloud Adaptif, & Multi-Akun Drive**: Rilis inti SkyVault dengan antarmuka WinUI 3 Mica, pratinjau hover `.MP4`, pemutar media Cloud adaptif + HUD kokpit `.SRT`, Quick Offload ke PC, serta dukungan multi-akun Google Drive (1-Klik Rclone & OAuth Kustom).

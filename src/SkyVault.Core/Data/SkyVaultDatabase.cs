@@ -938,6 +938,10 @@ public sealed class SkyVaultDatabase
         {
             model.AutoCheckUpdates = acub;
         }
+        if (map.TryGetValue(nameof(model.LastSeenAppVersion), out var lastSeenVer))
+        {
+            model.LastSeenAppVersion = lastSeenVer;
+        }
         return model;
     }
 
@@ -958,7 +962,8 @@ public sealed class SkyVaultDatabase
             [nameof(settings.VerifyLiveBeforeDelete)] = settings.VerifyLiveBeforeDelete.ToString(),
             [nameof(settings.DefaultSessionLabel)] = settings.DefaultSessionLabel ?? string.Empty,
             [nameof(settings.CloudStreamQuality)] = settings.CloudStreamQuality.ToString(),
-            [nameof(settings.AutoCheckUpdates)] = settings.AutoCheckUpdates.ToString()
+            [nameof(settings.AutoCheckUpdates)] = settings.AutoCheckUpdates.ToString(),
+            [nameof(settings.LastSeenAppVersion)] = settings.LastSeenAppVersion ?? string.Empty
         };
 
         foreach (var kv in pairs)

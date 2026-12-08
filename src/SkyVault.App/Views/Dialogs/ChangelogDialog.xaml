@@ -1,0 +1,56 @@
+<ContentDialog
+    x:Class="SkyVault.App.Views.Dialogs.ChangelogDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    DefaultButton="Close">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">840</x:Double>
+    </ContentDialog.Resources>
+
+    <StackPanel Spacing="12" Width="720">
+        <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock x:Name="SubtitleText"
+                       Grid.Column="0"
+                       FontSize="12.5"
+                       VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+
+            <Button x:Name="RefreshBtn"
+                    Grid.Column="1"
+                    Click="OnRefreshClicked"
+                    Padding="10,6"
+                    Style="{StaticResource VaultSubtleButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ic:VaultIcon Symbol="ArrowClockwise" FontSize="12" />
+                    <TextBlock x:Name="RefreshBtnText" FontSize="12" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <StackPanel x:Name="LoadingRow"
+                    Orientation="Horizontal"
+                    Spacing="10"
+                    Visibility="Collapsed"
+                    Margin="0,4">
+            <ProgressRing IsActive="True" Width="16" Height="16" />
+            <TextBlock x:Name="LoadingText"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+        </StackPanel>
+
+        <ScrollViewer Height="440"
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="0,0,8,0">
+            <StackPanel x:Name="ReleasesHostStack" Spacing="12" />
+        </ScrollViewer>
+    </StackPanel>
+</ContentDialog>

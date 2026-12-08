@@ -31,6 +31,7 @@ public sealed class LocalizationService : ObservableObject
         ["UpdateAvailablePill"] = ("Pembaruan Tersedia", "Update Available"),
         ["UpdateVersionPillFormat"] = ("Pembaruan v{0}", "Update v{0}"),
         ["UpdateAvailableToastFormat"] = ("Versi baru SkyVault v{0} tersedia! Klik tombol Pembaruan di kanan atas untuk memasang otomatis.", "New version SkyVault v{0} is available! Click the Update button at the top right to install automatically."),
+        ["SingleInstanceAlreadyRunningToast"] = ("SkyVault sudah berjalan — mengembalikan jendela yang aktif.", "SkyVault is already running — restoring the active window."),
 
         ["BtnOpenFolder"] = ("Buka Folder", "Open Folder"),
         ["TooltipOpenDestFolder"] = ("Buka Direktori Tujuan di File Explorer", "Open Destination Folder in File Explorer"),
@@ -409,6 +410,23 @@ public sealed class LocalizationService : ObservableObject
         ["SettingsCheckUpdateBtn"] = ("Periksa Pembaruan", "Check for Updates"),
         ["SettingsCheckingUpdateBtn"] = ("Memeriksa...", "Checking..."),
         ["SettingsAutoCheckUpdates"] = ("Periksa pembaruan rilis baru secara otomatis saat aplikasi dibuka", "Automatically check for new release updates on startup"),
+        ["SettingsChangelogTitle"] = ("Catatan Rilis & Changelog", "Release Notes & Changelog"),
+        ["SettingsChangelogLatestTab"] = ("Versi Terbaru", "Latest Version"),
+        ["SettingsChangelogFullTab"] = ("Versi Lengkap", "Full History"),
+        ["SettingsChangelogOpenFullDialogBtn"] = ("Buka Changelog Lengkap", "Open Full Changelog"),
+        ["SettingsChangelogLatestHeaderFormat"] = ("Versi Terbaru: v{0}{1}", "Latest Version: v{0}{1}"),
+        ["SettingsChangelogFullHeaderFormat"] = ("Riwayat Lengkap ({0} versi)", "Full Release History ({0} versions)"),
+        ["SettingsChangelogLoading"] = ("Memuat catatan rilis...", "Loading release notes..."),
+        ["SettingsChangelogRefreshedToast"] = ("Daftar changelog berhasil diperbarui.", "Changelog list refreshed."),
+        ["ChangelogDialogTitle"] = ("Changelog Lengkap SkyVault", "SkyVault Full Changelog"),
+        ["ChangelogDialogSubtitleFormat"] = ("Riwayat lengkap {0} versi rilis SkyVault (terpasang: v{1})", "Complete history of {0} SkyVault release(s) (installed: v{1})"),
+        ["ChangelogInstalledBadge"] = ("Terpasang", "Installed"),
+        ["ChangelogLatestBadge"] = ("Terbaru", "Latest"),
+        ["ChangelogViewOnGitHub"] = ("Lihat di GitHub", "View on GitHub"),
+        ["PostUpdateCardHeaderFormat"] = ("Berhasil Diperbarui ke v{0}", "Successfully Updated to v{0}"),
+        ["PostUpdateCardSubtitleFormat"] = ("Pembaruan dari v{0} ke v{1} selesai", "Updated from v{0} to v{1}"),
+        ["PostUpdateCardViewFullBtn"] = ("Changelog Lengkap", "Full Changelog"),
+        ["PostUpdateCardDismissBtn"] = ("Mengerti", "Got it"),
         ["SettingsDiagTitle"] = ("Log Error & Diagnostik Sistem", "Error Logs & System Diagnostics"),
         ["SettingsDiagDesc"] = ("Seluruh riwayat koneksi API Google Drive, percobaan ulang otomatis (retry), dan detail penuh respons server disimpan secara otomatis agar mudah disalin jika terjadi kendala.", "Complete Google Drive API connection history, automatic retries, and full server response details are saved automatically for easy copying when troubleshooting."),
         ["SettingsCopyErrorLogsBtn"] = ("Salin Semua Log Error", "Copy All Error Logs"),
@@ -426,6 +444,27 @@ public sealed class LocalizationService : ObservableObject
         ["UpdateDlgDefaultNotes"] = ("Peningkatan stabilitas, optimasi performa sinkronisasi Google Drive, dan perbaikan antarmuka.", "Stability improvements, Google Drive sync performance optimizations, and UI refinements."),
         ["UpdateDlgApplying"] = ("Memulai pemasangan otomatis & membuka ulang SkyVault...", "Starting automatic installation & restarting SkyVault..."),
         ["UpdateDlgFailedFormat"] = ("Pembaruan gagal: {0}", "Update failed: {0}"),
+        ["UpdateWindowTitle"] = ("Pembaruan SkyVault", "SkyVault Updater"),
+        ["UpdateWindowHeadlineFormat"] = ("Memperbarui SkyVault ke v{0}", "Updating SkyVault to v{0}"),
+        ["UpdateWindowVersionSubtitleFormat"] = ("Versi v{0}  ->  v{1}", "Version v{0}  ->  v{1}"),
+        ["UpdateStepDownload"] = ("1. Mengunduh paket pembaruan", "1. Downloading update package"),
+        ["UpdateStepVerify"] = ("2. Memverifikasi integritas SHA-256", "2. Verifying SHA-256 integrity"),
+        ["UpdateStepInstall"] = ("3. Memasang pembaruan aplikasi", "3. Installing application update"),
+        ["UpdateStepRelaunch"] = ("4. Menjalankan ulang SkyVault", "4. Relaunching SkyVault"),
+        ["UpdateWindowLaunchingInstaller"] = ("Membuka jendela progres pemasangan...", "Opening installation progress window..."),
+        ["UpdateWindowCancelConfirmHint"] = ("Anda dapat membatalkan selama proses pengunduhan berlangsung.", "You can cancel while the download is in progress."),
+        ["UpdateWindowCancelled"] = ("Pembaruan dibatalkan oleh pengguna.", "Update cancelled by user."),
+        ["UpdateWindowRetryBtn"] = ("Coba Lagi", "Retry"),
+        ["UpdateInstallerWaitingExit"] = ("Menutup SkyVault dengan aman sebelum pemasangan...", "Safely closing SkyVault before installation..."),
+        ["UpdateInstallerWaitingUac"] = ("Menunggu konfirmasi izin Administrator (UAC)...", "Waiting for Administrator (UAC) confirmation..."),
+        ["UpdateInstallerExtracting"] = ("Memasang berkas pembaruan SkyVault...", "Installing SkyVault update files..."),
+        ["UpdateInstallerFilePrefix"] = ("Memasang:", "Installing:"),
+        ["UpdateInstallerFinalizing"] = ("Menyelesaikan pemasangan dan membuka versi terbaru...", "Finalizing installation and launching latest version..."),
+        ["UpdateInstallerRelaunching"] = ("Menjalankan ulang SkyVault versi terbaru...", "Relaunching updated SkyVault..."),
+        ["UpdateInstallerCompleted"] = ("Pembaruan selesai! Membuka SkyVault...", "Update complete! Opening SkyVault..."),
+        ["UpdateInstallerFailedFormat"] = ("Pemasangan gagal dengan kode keluar {0}.", "Installation failed with exit code {0}."),
+        ["UpdateInstallerUacCancelled"] = ("Pemasangan dibatalkan atau izin Administrator ditolak.", "Installation was cancelled or Administrator permission was denied."),
+        ["UpdateInstallerReopenBtn"] = ("Buka SkyVault", "Open SkyVault"),
 
         // Dialogs: DiagnosticsLogDialog
         ["DiagDlgTitle"] = ("Log Error & Diagnostik SkyVault", "SkyVault Error & Diagnostic Logs"),
@@ -709,6 +748,12 @@ public sealed class LocalizationService : ObservableObject
     public string SettingsAutoUpdateTitle => this["SettingsAutoUpdateTitle"];
     public string SettingsCheckUpdateBtn => this["SettingsCheckUpdateBtn"];
     public string SettingsAutoCheckUpdates => this["SettingsAutoCheckUpdates"];
+    public string SettingsChangelogTitle => this["SettingsChangelogTitle"];
+    public string SettingsChangelogLatestTab => this["SettingsChangelogLatestTab"];
+    public string SettingsChangelogFullTab => this["SettingsChangelogFullTab"];
+    public string SettingsChangelogOpenFullDialogBtn => this["SettingsChangelogOpenFullDialogBtn"];
+    public string PostUpdateCardViewFullBtn => this["PostUpdateCardViewFullBtn"];
+    public string PostUpdateCardDismissBtn => this["PostUpdateCardDismissBtn"];
     public string SettingsDiagTitle => this["SettingsDiagTitle"];
     public string SettingsDiagDesc => this["SettingsDiagDesc"];
     public string SettingsCopyErrorLogsBtn => this["SettingsCopyErrorLogsBtn"];

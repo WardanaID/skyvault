@@ -40,6 +40,18 @@ public partial class App : Application
         MainAppWindow = new MainWindow(ViewModel);
         MainAppWindow.Activate();
 
+        if (Program.InstanceGuard is { } guard)
+        {
+            guard.SecondInstanceActivated += (_, _) =>
+            {
+                dispatcher.TryEnqueue(() =>
+                {
+                    MainAppWindow?.RestoreFromTray();
+                    ViewModel.RaiseToast(LocalizationService.Instance["SingleInstanceAlreadyRunningToast"]);
+                });
+            };
+        }
+
         // Initialize tray & background services after window paints first frame
         dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
@@ -88,6 +100,7 @@ public partial class App : Application
     {
         _deviceWatcher?.Dispose();
         _trayService?.Dispose();
+        Program.ReleaseInstanceGuard();
     }
 
     private static void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
