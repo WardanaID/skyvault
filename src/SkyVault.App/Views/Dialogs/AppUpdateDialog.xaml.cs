@@ -41,7 +41,7 @@ public sealed partial class AppUpdateDialog : ContentDialog
             ? UnifiedFootageItem.FormatBytes(release.InstallerSizeBytes)
             : "SHA-256 Verified";
 
-        ReleaseNotesText.Text = string.IsNullOrWhiteSpace(release.ReleaseNotes)
+        ReleaseNotesMarkdown.Markdown = string.IsNullOrWhiteSpace(release.ReleaseNotes)
             ? loc["UpdateDlgDefaultNotes"]
             : release.ReleaseNotes.Trim();
 

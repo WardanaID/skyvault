@@ -53,18 +53,15 @@
                        FontSize="12"
                        FontWeight="SemiBold"
                        Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-            <Border MaxHeight="185"
+            <Border MaxHeight="225"
                     Padding="12,10"
                     CornerRadius="8"
                     Background="#550F172A"
                     BorderBrush="{ThemeResource VaultCardBorderBrush}"
                     BorderThickness="1">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <TextBlock x:Name="ReleaseNotesText"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               IsTextSelectionEnabled="True"
-                               Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                    <ic:MarkdownTextView x:Name="ReleaseNotesMarkdown"
+                                         BaseFontSize="12.5" />
                 </ScrollViewer>
             </Border>
         </StackPanel>
