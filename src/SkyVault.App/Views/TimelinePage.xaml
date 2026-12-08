@@ -271,11 +271,16 @@
             </StackPanel>
 
             <!-- Grouped Date Timeline (Virtualized ListView + Deterministic Integer ResponsiveCardWrapPanel: 0 LayoutCycle on Resize!) -->
-            <ListView ItemsSource="{x:Bind ViewModel.TimelineGroups, Mode=OneWay}"
+            <ListView x:Name="TimelineListView"
+                      ItemsSource="{x:Bind ViewModel.TimelineGroups, Mode=OneWay}"
                       SelectionMode="None"
                       IsItemClickEnabled="False"
                       ItemContainerStyle="{StaticResource TimelineGroupListViewItemStyle}"
-                      Padding="0,2,10,14"
+                      ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                      ScrollViewer.VerticalScrollMode="Enabled"
+                      Loaded="OnTimelineListViewLoaded"
+                      SizeChanged="OnTimelineListViewSizeChanged"
+                      Padding="0,2,44,14"
                       Visibility="{x:Bind ViewModel.IsEmptyTimeline, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
                 <ListView.ItemContainerTransitions>
                     <TransitionCollection />
@@ -468,8 +473,88 @@
                 </ListView.ItemTemplate>
             </ListView>
 
+            <!-- 3B. Floating On-Screen Active Timeline Date HUD (Displays current date/location/clips on screen while scrolling or scrubbing) -->
+            <Border x:Name="OnScreenTimelineHud"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    Margin="0,8,36,0"
+                    Padding="14,7"
+                    CornerRadius="20"
+                    Background="{ThemeResource VaultToastBackdropBrush}"
+                    BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                    BorderThickness="1.2"
+                    Canvas.ZIndex="45"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <Border Width="24"
+                            Height="24"
+                            CornerRadius="12"
+                            Background="#2638BDF8"
+                            VerticalAlignment="Center">
+                        <ic:VaultIcon Symbol="Calendar"
+                                      FontSize="12"
+                                      Foreground="{ThemeResource VaultAccentBrush}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                    </Border>
+
+                    <TextBlock x:Name="OnScreenDateText"
+                               FontSize="13"
+                               FontWeight="Bold"
+                               MaxWidth="340"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                               VerticalAlignment="Center" />
+
+                    <StackPanel x:Name="OnScreenLocationPanel"
+                                Orientation="Horizontal"
+                                Spacing="5"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                        <TextBlock Text="•"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <ic:VaultIcon Symbol="Location"
+                                      FontSize="11.5"
+                                      Foreground="{ThemeResource VaultAccentBrush}"
+                                      VerticalAlignment="Center" />
+                        <TextBlock x:Name="OnScreenLocationText"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   MaxWidth="240"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource VaultAccentBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <Border Padding="8,2"
+                            CornerRadius="10"
+                            Background="{ThemeResource VaultHudSubCardBrush}"
+                            BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="OnScreenClipCountText"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- 3C. Google Photos-Style Side Timeline Scrubber Slider -->
+            <ic:TimelineScrubberControl x:Name="TimelineScrubber"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Stretch"
+                                        Margin="0,2,-12,8"
+                                        Canvas.ZIndex="50"
+                                        Visibility="Collapsed" />
+
             <!-- 4. Bottom Floating Selection Action Bar -->
             <Border x:Name="FloatingSelectionBar"
+                    Canvas.ZIndex="55"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Bottom"
                     Margin="0,0,0,18"

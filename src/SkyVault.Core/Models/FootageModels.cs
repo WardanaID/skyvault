@@ -804,3 +804,52 @@ public sealed class AppSettingsModel
     public CloudStreamQuality CloudStreamQuality { get; set; } = CloudStreamQuality.Auto;
     public bool AutoCheckUpdates { get; set; } = true;
 }
+
+public enum TimelineRailMarkerKind
+{
+    PrimaryLabel,
+    Dot
+}
+
+public readonly record struct TimelineGroupSpan(
+    int GroupIndex,
+    DateOnly Date,
+    int ItemCount,
+    double TopPx,
+    double HeightPx,
+    double NormalizedStart,
+    double NormalizedEnd)
+{
+    public double BottomPx => TopPx + HeightPx;
+}
+
+public readonly record struct TimelineRailMarker(
+    TimelineRailMarkerKind Kind,
+    string Label,
+    DateOnly Date,
+    int TargetGroupIndex,
+    double NormalizedPosition,
+    double PixelY);
+
+public readonly record struct TimelineScrubTarget(
+    int GroupIndex,
+    DateOnly Date,
+    double NormalizedRatio,
+    double DocumentOffsetPx,
+    double IntraGroupOffsetPx,
+    double IntraGroupFraction);
+
+public sealed class TimelineScrubberLayout
+{
+    public static TimelineScrubberLayout Empty { get; } = new();
+
+    public IReadOnlyList<TimelineGroupSpan> GroupSpans { get; init; } = [];
+    public IReadOnlyList<TimelineRailMarker> Markers { get; init; } = [];
+    public double TotalExtentPx { get; init; }
+    public double TrackHeightPx { get; init; }
+    public int Columns { get; init; }
+    public int DistinctYearCount { get; init; }
+    public int DistinctMonthCount { get; init; }
+
+    public bool HasGroups => GroupSpans.Count > 0;
+}

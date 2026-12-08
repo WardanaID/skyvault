@@ -103,6 +103,7 @@ public sealed class LocalizationService : ObservableObject
         ["BtnFreeUpSafeSpace"] = ("Kosongkan Ruang Aman", "Free Up Safe Space"),
         ["BtnSelectAllGroup"] = ("Pilih Satu Hari", "Select Day"),
         ["TooltipRescan"] = ("Pindai Ulang", "Rescan"),
+        ["TimelineScrubberTooltip"] = ("Geser atau klik untuk navigasi cepat ke tanggal footage", "Drag or click to quickly navigate to a footage date"),
         ["SelectedSummaryFormat"] = ("{0} dipilih ({1})", "{0} selected ({1})"),
 
         ["BadgeLocalOnly"] = ("Belum Upload", "Not Uploaded"),
@@ -601,6 +602,7 @@ public sealed class LocalizationService : ObservableObject
     public string BtnFreeUpSpace => this["BtnFreeUpSpace"];
     public string BtnFreeUpSafeSpace => this["BtnFreeUpSafeSpace"];
     public string TooltipRescan => this["TooltipRescan"];
+    public string TimelineScrubberTooltip => this["TimelineScrubberTooltip"];
     public string EmptyTimelineTitle => this["EmptyTimelineTitle"];
     public string EmptyTimelineDesc => this["EmptyTimelineDesc"];
 

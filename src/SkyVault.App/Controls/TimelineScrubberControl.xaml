@@ -1,0 +1,121 @@
+<UserControl
+    x:Class="SkyVault.App.Controls.TimelineScrubberControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="196"
+    HorizontalAlignment="Right"
+    VerticalAlignment="Stretch"
+    IsTabStop="False">
+
+    <Grid x:Name="RootGrid" SizeChanged="OnRootSizeChanged">
+        <Grid.ColumnDefinitions>
+            <!-- Pass-through area for protruding floating date badges (never blocks footage cards) -->
+            <ColumnDefinition Width="*" />
+            <!-- Interactive 52px timeline scrubber rail on the right edge -->
+            <ColumnDefinition Width="52" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Subtle Hover/Active Track Highlight -->
+        <Border x:Name="TrackHoverBackdrop"
+                Grid.Column="1"
+                Margin="4,6,2,6"
+                CornerRadius="12"
+                Background="{ThemeResource VaultScrubberTrackHoverBrush}"
+                Opacity="0"
+                IsHitTestVisible="False" />
+
+        <!-- Subtle Vertical Timeline Axis Line -->
+        <Border x:Name="TrackAxisLine"
+                Grid.Column="1"
+                Width="1.5"
+                Margin="0,18,12,18"
+                HorizontalAlignment="Right"
+                CornerRadius="1"
+                Background="{ThemeResource VaultCardBorderBrush}"
+                Opacity="0.42"
+                IsHitTestVisible="False" />
+
+        <!-- Dynamic Year / Month / Date Labels & Checkpoint Dots -->
+        <Canvas x:Name="MarkersCanvas"
+                Grid.Column="1"
+                IsHitTestVisible="False" />
+
+        <!-- Always-Visible Compact Rail Position Handle -->
+        <Canvas x:Name="RailHandleCanvas"
+                Grid.Column="1"
+                IsHitTestVisible="False">
+            <Border x:Name="RailThumbBar"
+                    Width="3.5"
+                    Height="24"
+                    CornerRadius="2"
+                    Background="{ThemeResource VaultAccentBrush}"
+                    Opacity="0.82" />
+        </Canvas>
+
+        <!-- Protruding Floating Slider Badges (Hover Preview + Active Google Photos-Style Thumb Badge) -->
+        <Canvas x:Name="FloatingBadgesCanvas"
+                Grid.Column="0"
+                Grid.ColumnSpan="2"
+                IsHitTestVisible="False">
+
+            <!-- Ghost Preview Badge when hovering along the rail before clicking -->
+            <StackPanel x:Name="HoverPreviewBadge"
+                        Orientation="Horizontal"
+                        Spacing="6"
+                        Visibility="Collapsed"
+                        Opacity="0.92"
+                        SizeChanged="OnBadgeSizeChanged">
+                <Border Padding="9,3.5"
+                        CornerRadius="6"
+                        Background="{ThemeResource VaultScrubberRailPillBrush}"
+                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                        BorderThickness="1">
+                    <TextBlock x:Name="HoverPreviewText"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                </Border>
+                <Border Width="12"
+                        Height="1.5"
+                        CornerRadius="1"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource VaultSecondaryTextBrush}"
+                        Opacity="0.6" />
+            </StackPanel>
+
+            <!-- Active Slider Position Badge ("12 Okt 2025" + Glowing Bottom Accent Line to Rail Edge) -->
+            <StackPanel x:Name="ActiveThumbBadge"
+                        Spacing="0"
+                        Visibility="Collapsed"
+                        SizeChanged="OnBadgeSizeChanged">
+                <Border Padding="12,5,14,5"
+                        CornerRadius="7,7,2,0"
+                        Background="{ThemeResource VaultScrubberPillBrush}"
+                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                        BorderThickness="1,1,1,0">
+                    <TextBlock x:Name="ActiveThumbText"
+                               FontSize="12.5"
+                               FontWeight="Bold"
+                               Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                </Border>
+                <Border Height="2.5"
+                        CornerRadius="1.25"
+                        HorizontalAlignment="Stretch"
+                        Background="{ThemeResource VaultAccentBrush}" />
+            </StackPanel>
+        </Canvas>
+
+        <!-- Hit-Test Surface on Right Rail Only -->
+        <Border x:Name="ScrubberHitSurface"
+                Grid.Column="1"
+                Background="Transparent"
+                PointerEntered="OnRailPointerEntered"
+                PointerExited="OnRailPointerExited"
+                PointerPressed="OnRailPointerPressed"
+                PointerMoved="OnRailPointerMoved"
+                PointerReleased="OnRailPointerReleased"
+                PointerCanceled="OnRailPointerCanceled"
+                PointerCaptureLost="OnRailPointerCaptureLost"
+                PointerWheelChanged="OnRailPointerWheelChanged" />
+    </Grid>
+</UserControl>

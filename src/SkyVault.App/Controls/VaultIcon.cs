@@ -54,7 +54,8 @@ public enum VaultSymbol
     Collapse,
     Target,
     MapLayers,
-    World
+    World,
+    Calendar
 }
 
 /// <summary>
@@ -141,6 +142,7 @@ public sealed class VaultIcon : FontIcon
         VaultSymbol.Target => "\uE81D",
         VaultSymbol.MapLayers => "\uE81E",
         VaultSymbol.World => "\uE909",
+        VaultSymbol.Calendar => "\uE787",
         _ => "\uE946"
     };
 }

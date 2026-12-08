@@ -27,6 +27,10 @@
             <SolidColorBrush x:Key="VaultViewerDrawerBrush" Color="#CC0F172A" />
             <SolidColorBrush x:Key="VaultViewerNavButtonBrush" Color="#BB0F172A" />
             <SolidColorBrush x:Key="VaultMapCanvasBackdropBrush" Color="#09111F" />
+            <SolidColorBrush x:Key="VaultScrubberPillBrush" Color="#F2111827" />
+            <SolidColorBrush x:Key="VaultScrubberRailPillBrush" Color="#C80B1120" />
+            <SolidColorBrush x:Key="VaultScrubberDotBrush" Color="#8A94A3B8" />
+            <SolidColorBrush x:Key="VaultScrubberTrackHoverBrush" Color="#2E1E293B" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
@@ -52,6 +56,10 @@
             <SolidColorBrush x:Key="VaultViewerDrawerBrush" Color="#F0FFFFFF" />
             <SolidColorBrush x:Key="VaultViewerNavButtonBrush" Color="#EBFFFFFF" />
             <SolidColorBrush x:Key="VaultMapCanvasBackdropBrush" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="VaultScrubberPillBrush" Color="#F8FFFFFF" />
+            <SolidColorBrush x:Key="VaultScrubberRailPillBrush" Color="#E0F1F5F9" />
+            <SolidColorBrush x:Key="VaultScrubberDotBrush" Color="#8864748B" />
+            <SolidColorBrush x:Key="VaultScrubberTrackHoverBrush" Color="#180F172A" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
