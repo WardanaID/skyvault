@@ -799,7 +799,10 @@ public sealed class AppSettingsModel
     public long BandwidthLimitKbps { get; set; } = 0; // 0 = Unlimited
     public bool SyncProxyFiles { get; set; } = false;
     public bool MinimizeToTray { get; set; } = true;
-    public bool VerifyLiveBeforeDelete { get; set; } = true;
+    /// <summary>
+    /// Always enforced (mandatory) to prevent data loss when a cloud copy was deleted or trashed externally.
+    /// </summary>
+    public bool VerifyLiveBeforeDelete { get => true; set { } }
     public string DefaultSessionLabel { get; set; } = string.Empty;
     public CloudStreamQuality CloudStreamQuality { get; set; } = CloudStreamQuality.Auto;
     public bool AutoCheckUpdates { get; set; } = true;

@@ -928,7 +928,8 @@ public sealed class SkyVaultDatabase
         if (map.TryGetValue(nameof(model.BandwidthLimitKbps), out var bw) && long.TryParse(bw, out var bwl)) model.BandwidthLimitKbps = bwl;
         if (map.TryGetValue(nameof(model.SyncProxyFiles), out var sp) && bool.TryParse(sp, out var spb)) model.SyncProxyFiles = spb;
         if (map.TryGetValue(nameof(model.MinimizeToTray), out var mt) && bool.TryParse(mt, out var mtb)) model.MinimizeToTray = mtb;
-        if (map.TryGetValue(nameof(model.VerifyLiveBeforeDelete), out var vl) && bool.TryParse(vl, out var vlb)) model.VerifyLiveBeforeDelete = vlb;
+        // Live server verification before deletion is mandatory and cannot be disabled via persisted settings
+        model.VerifyLiveBeforeDelete = true;
         if (map.TryGetValue(nameof(model.DefaultSessionLabel), out var sl)) model.DefaultSessionLabel = sl;
         if (map.TryGetValue(nameof(model.CloudStreamQuality), out var csq) && Enum.TryParse<CloudStreamQuality>(csq, ignoreCase: true, out var parsedQ))
         {
@@ -959,7 +960,7 @@ public sealed class SkyVaultDatabase
             [nameof(settings.BandwidthLimitKbps)] = settings.BandwidthLimitKbps.ToString(),
             [nameof(settings.SyncProxyFiles)] = settings.SyncProxyFiles.ToString(),
             [nameof(settings.MinimizeToTray)] = settings.MinimizeToTray.ToString(),
-            [nameof(settings.VerifyLiveBeforeDelete)] = settings.VerifyLiveBeforeDelete.ToString(),
+            [nameof(settings.VerifyLiveBeforeDelete)] = bool.TrueString,
             [nameof(settings.DefaultSessionLabel)] = settings.DefaultSessionLabel ?? string.Empty,
             [nameof(settings.CloudStreamQuality)] = settings.CloudStreamQuality.ToString(),
             [nameof(settings.AutoCheckUpdates)] = settings.AutoCheckUpdates.ToString(),

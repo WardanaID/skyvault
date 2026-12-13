@@ -46,7 +46,7 @@ public sealed partial class AppUpdateDialog : ContentDialog
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-        if (string.IsNullOrWhiteSpace(release.InstallerDownloadUrl))
+        if (string.IsNullOrWhiteSpace(release.InstallerDownloadUrl) || string.IsNullOrWhiteSpace(release.ChecksumsDownloadUrl))
         {
             InstallNowBtnText.Text = loc["UpdateDlgDownloadFromReleaseBtn"];
         }
@@ -54,7 +54,7 @@ public sealed partial class AppUpdateDialog : ContentDialog
 
     private void OnInstallNowClicked(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_release.InstallerDownloadUrl))
+        if (string.IsNullOrWhiteSpace(_release.InstallerDownloadUrl) || string.IsNullOrWhiteSpace(_release.ChecksumsDownloadUrl))
         {
             OpenUrlInBrowser(_release.HtmlReleaseUrl);
             Hide();

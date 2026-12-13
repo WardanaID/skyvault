@@ -24,7 +24,7 @@ public sealed partial class SettingsPage : Page
             SyncComboLabelsAndSelection();
             SyncProxyCheck.IsChecked = ViewModel.Settings.SyncProxyFiles;
             MinimizeTrayCheck.IsChecked = ViewModel.Settings.MinimizeToTray;
-            VerifyLiveCheck.IsChecked = ViewModel.Settings.VerifyLiveBeforeDelete;
+            VerifyLiveCheck.IsChecked = true;
             AutoCheckUpdatesBox.IsChecked = ViewModel.Settings.AutoCheckUpdates;
             CheckUpdateNowBtnText.Text = _checkingUpdates
                 ? ViewModel.Loc["SettingsCheckingUpdateBtn"]
@@ -113,7 +113,6 @@ public sealed partial class SettingsPage : Page
         if (_loading) return;
         ViewModel.Settings.SyncProxyFiles = SyncProxyCheck.IsChecked == true;
         ViewModel.Settings.MinimizeToTray = MinimizeTrayCheck.IsChecked == true;
-        ViewModel.Settings.VerifyLiveBeforeDelete = VerifyLiveCheck.IsChecked == true;
         ViewModel.Settings.AutoCheckUpdates = AutoCheckUpdatesBox.IsChecked == true;
         await ViewModel.Database.SaveSettingsAsync(ViewModel.Settings);
     }

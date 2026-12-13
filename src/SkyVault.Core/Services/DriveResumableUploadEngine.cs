@@ -39,12 +39,21 @@ public sealed class DriveResumableUploadEngine
     private static readonly HttpClient StreamingHttp = CreateStreamingHttpClient();
 
     private readonly SkyVaultDatabase _database;
+    private readonly HttpClient _httpClient;
+    private readonly Func<int, CancellationToken, Task> _delayAsync;
     private readonly SemaphoreSlim _folderCacheLock = new(1, 1);
     private readonly Dictionary<string, string> _folderIdCache = new(StringComparer.Ordinal);
 
-    public DriveResumableUploadEngine(SkyVaultDatabase database)
+    public DriveResumableUploadEngine(
+        SkyVaultDatabase database,
+        HttpMessageHandler? httpMessageHandler = null,
+        Func<int, CancellationToken, Task>? delayAsync = null)
     {
         _database = database;
+        _httpClient = httpMessageHandler is not null
+            ? new HttpClient(httpMessageHandler) { Timeout = Timeout.InfiniteTimeSpan }
+            : StreamingHttp;
+        _delayAsync = delayAsync ?? (static (ms, ct) => Task.Delay(ms, ct));
     }
 
     private static HttpClient CreateStreamingHttpClient()
@@ -509,7 +518,7 @@ public sealed class DriveResumableUploadEngine
             string escapedRoot = rootFolderName.Replace("\\", "\\\\").Replace("'", "\\'");
             string dupQ = Uri.EscapeDataString($"mimeType = '{FolderMimeType}' and name = '{escapedRoot}' and 'root' in parents and trashed = false");
             string dupUrl = $"https://www.googleapis.com/drive/v3/files?q={dupQ}&fields=files(id)&pageSize=20";
-            using var dupResp = await SendDriveApiWithRetryAsync(
+            using var dupResp = await SendDriveApiInstanceAsync(
                 token => new HttpRequestMessage(HttpMethod.Get, dupUrl)
                 {
                     Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) }
@@ -556,7 +565,7 @@ public sealed class DriveResumableUploadEngine
                 string url = $"https://www.googleapis.com/drive/v3/files?q={q}&fields={fields}&pageSize=1000" +
                              (string.IsNullOrEmpty(pageToken) ? string.Empty : $"&pageToken={Uri.EscapeDataString(pageToken)}");
 
-                using var resp = await SendDriveApiWithRetryAsync(
+                using var resp = await SendDriveApiInstanceAsync(
                     token => new HttpRequestMessage(HttpMethod.Get, url)
                     {
                         Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) }
@@ -774,7 +783,7 @@ public sealed class DriveResumableUploadEngine
             string q = Uri.EscapeDataString($"mimeType = '{FolderMimeType}' and name = '{escaped}' and '{parentFolderId}' in parents and trashed = false");
             string listUrl = $"https://www.googleapis.com/drive/v3/files?q={q}&fields=files(id)&pageSize=1";
 
-            using (var listResp = await SendDriveApiWithRetryAsync(
+            using (var listResp = await SendDriveApiInstanceAsync(
                 token => new HttpRequestMessage(HttpMethod.Get, listUrl)
                 {
                     Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) }
@@ -806,7 +815,7 @@ public sealed class DriveResumableUploadEngine
                 parents = new[] { parentFolderId }
             });
 
-            using var createResp = await SendDriveApiWithRetryAsync(
+            using var createResp = await SendDriveApiInstanceAsync(
                 token => new HttpRequestMessage(HttpMethod.Post, "https://www.googleapis.com/drive/v3/files?fields=id")
                 {
                     Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) },
@@ -861,7 +870,7 @@ public sealed class DriveResumableUploadEngine
         });
     }
 
-    private static async Task<string> InitiateResumableSessionAsync(
+    private async Task<string> InitiateResumableSessionAsync(
         string fileName,
         string mimeType,
         string parentFolderId,
@@ -874,7 +883,7 @@ public sealed class DriveResumableUploadEngine
         const string endpoint = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum,webViewLink";
         string bodyJson = BuildCreateFileMetadataJson(fileName, parentFolderId, captureTimeLocal);
 
-        using var resp = await SendDriveApiWithRetryAsync(
+        using var resp = await SendDriveApiInstanceAsync(
             token =>
             {
                 var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -896,7 +905,7 @@ public sealed class DriveResumableUploadEngine
                ?? throw new IOException("Server Google Drive tidak mengembalikan URI sesi Resumable Upload.");
     }
 
-    private static async Task<(long? CommittedOffset, JsonElement CompletedJson)> TryQuerySessionStateAsync(
+    private async Task<(long? CommittedOffset, JsonElement CompletedJson)> TryQuerySessionStateAsync(
         string sessionUri,
         long totalBytes,
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
@@ -912,7 +921,7 @@ public sealed class DriveResumableUploadEngine
             using var req = new HttpRequestMessage(HttpMethod.Put, sessionUri) { Content = content };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-            using var resp = await StreamingHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             int code = (int)resp.StatusCode;
             if (code == 308)
             {
@@ -950,7 +959,7 @@ public sealed class DriveResumableUploadEngine
 
     private readonly record struct SegmentUploadOutcome(bool IsCompleted, long NextOffset, JsonElement CompletedMetadata);
 
-    private static async Task<SegmentUploadOutcome> SendResumableSegmentWithRetryAsync(
+    private async Task<SegmentUploadOutcome> SendResumableSegmentWithRetryAsync(
         FileStream fileStream,
         string fileName,
         string sessionUri,
@@ -1022,7 +1031,7 @@ public sealed class DriveResumableUploadEngine
 
             try
             {
-                using var resp = await StreamingHttp.SendAsync(putReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                using var resp = await _httpClient.SendAsync(putReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 int statusCode = (int)resp.StatusCode;
 
                 if (statusCode == 308)
@@ -1087,7 +1096,7 @@ public sealed class DriveResumableUploadEngine
                     }
 
                     onRetryNotice(note);
-                    await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                    await _delayAsync(delayMs, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -1106,7 +1115,7 @@ public sealed class DriveResumableUploadEngine
                     fileName,
                     httpEx.ToString());
                 onRetryNotice(LocalizationService.Instance.Format("EngineNetReconnectRetryFormat", attempt, MaxAttempts));
-                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                await _delayAsync(delayMs, ct).ConfigureAwait(false);
             }
         }
 
@@ -1115,14 +1124,14 @@ public sealed class DriveResumableUploadEngine
         throw new DriveUploadException(exhaustedMsg, 429, exhaustedMsg);
     }
 
-    private static async Task<(string Md5, string? WebViewLink)?> FetchFileMetadataByIdAsync(
+    private async Task<(string Md5, string? WebViewLink)?> FetchFileMetadataByIdAsync(
         string fileId,
         string? fileName,
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
         CancellationToken ct)
     {
         string url = $"https://www.googleapis.com/drive/v3/files/{Uri.EscapeDataString(fileId)}?fields=md5Checksum,webViewLink";
-        using var resp = await SendDriveApiWithRetryAsync(
+        using var resp = await SendDriveApiInstanceAsync(
             token => new HttpRequestMessage(HttpMethod.Get, url)
             {
                 Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) }
@@ -1145,7 +1154,7 @@ public sealed class DriveResumableUploadEngine
     /// <summary>
     /// Single-request multipart upload for small .SRT telemetry sidecar files (cuts API calls in half vs 2-step resumable).
     /// </summary>
-    private static async Task<bool> TryUploadSmallSidecarMultipartAsync(
+    private async Task<bool> TryUploadSmallSidecarMultipartAsync(
         string sidecarPath,
         string parentFolderId,
         DateTime? captureTimeLocal,
@@ -1160,7 +1169,7 @@ public sealed class DriveResumableUploadEngine
 
             const string uploadUrl = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id";
 
-            using var resp = await SendDriveApiWithRetryAsync(
+            using var resp = await SendDriveApiInstanceAsync(
                 token =>
                 {
                     string boundary = $"skyvault_{Guid.NewGuid():N}";
@@ -1193,7 +1202,51 @@ public sealed class DriveResumableUploadEngine
         }
     }
 
-    internal static async Task<HttpResponseMessage> SendDriveApiWithRetryAsync(
+    private Task<HttpResponseMessage> SendDriveApiInstanceAsync(
+        Func<string, HttpRequestMessage> requestFactory,
+        Func<bool, CancellationToken, Task<string>> accessTokenProvider,
+        Action<string>? onRetryNotice,
+        CancellationToken ct,
+        bool throwOnFinalFailure = true,
+        string? fileName = null,
+        string operationLabel = "DriveAPI")
+    {
+        return SendDriveApiCoreAsync(
+            _httpClient,
+            _delayAsync,
+            requestFactory,
+            accessTokenProvider,
+            onRetryNotice,
+            ct,
+            throwOnFinalFailure,
+            fileName,
+            operationLabel);
+    }
+
+    internal static Task<HttpResponseMessage> SendDriveApiWithRetryAsync(
+        Func<string, HttpRequestMessage> requestFactory,
+        Func<bool, CancellationToken, Task<string>> accessTokenProvider,
+        Action<string>? onRetryNotice,
+        CancellationToken ct,
+        bool throwOnFinalFailure = true,
+        string? fileName = null,
+        string operationLabel = "DriveAPI")
+    {
+        return SendDriveApiCoreAsync(
+            StreamingHttp,
+            static (ms, token) => Task.Delay(ms, token),
+            requestFactory,
+            accessTokenProvider,
+            onRetryNotice,
+            ct,
+            throwOnFinalFailure,
+            fileName,
+            operationLabel);
+    }
+
+    private static async Task<HttpResponseMessage> SendDriveApiCoreAsync(
+        HttpClient httpClient,
+        Func<int, CancellationToken, Task> delayAsync,
         Func<string, HttpRequestMessage> requestFactory,
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
         Action<string>? onRetryNotice,
@@ -1213,7 +1266,7 @@ public sealed class DriveResumableUploadEngine
             forceRefresh = false;
 
             using var req = requestFactory(token);
-            var resp = await StreamingHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -1246,7 +1299,7 @@ public sealed class DriveResumableUploadEngine
                         fileName,
                         attempt == 1 ? body : "(Sama: HTTP 403 rateLimitExceeded)");
                 }
-                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                await delayAsync(delayMs, ct).ConfigureAwait(false);
                 continue;
             }
 

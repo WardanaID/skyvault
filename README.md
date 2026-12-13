@@ -1,11 +1,12 @@
 # SkyVault — Drone Footage Auto-Sync & Unified Cloud Gallery
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D4?logo=windows)](https://github.com/WardanaID/skyvault/releases)
-[![Framework](https://img.shields.io/badge/.NET%209-WinUI%203%20Native-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+[![Framework](https://img.shields.io/badge/.NET%2010%20LTS-WinUI%203%20Native-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![CI & Release](https://github.com/WardanaID/skyvault/actions/workflows/ci-release.yml/badge.svg)](https://github.com/WardanaID/skyvault/actions/workflows/ci-release.yml)
 [![Latest Release](https://img.shields.io/github/v/release/WardanaID/skyvault?label=Rilis%20Terbaru&color=10B981)](https://github.com/WardanaID/skyvault/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**SkyVault** adalah aplikasi desktop *native* Windows (**C# / .NET 9 + WinUI 3**) yang dirancang khusus bagi pilot drone untuk **menyinkronkan, membandingkan, mengelompokkan, memutar *streaming*, dan mengelola *footage* drone** antara **Kartu Memori (SD/MicroSD)**, **Penyimpanan Lokal PC**, dan **Banyak Akun Google Drive (*Multi-Vault*)** dalam satu galeri linimasa terpadu bergaya *Google Photos*.
+**SkyVault** adalah aplikasi desktop *native* Windows (**C# / .NET 10 LTS + WinUI 3**) yang dirancang khusus bagi pilot drone untuk **menyinkronkan, membandingkan, mengelompokkan, memutar *streaming*, dan mengelola *footage* drone** antara **Kartu Memori (SD/MicroSD)**, **Penyimpanan Lokal PC**, dan **Banyak Akun Google Drive (*Multi-Vault*)** dalam satu galeri linimasa terpadu bergaya *Google Photos*.
 
 <p align="center">
   <img src="docs/assets/skyvault-readme-logo.png" alt="SkyVault — Drone Footage Auto-Sync & Unified Cloud Gallery" width="100%" />
@@ -60,8 +61,8 @@ Mengelola rekaman video drone beresolusi tinggi (2.7K / 4K / 5.1K) sering kali m
   - *Thumbnail sidecar* (`AUXF` / `.THM`), foto standar (`.JPG`), hingga foto mentah RAW (`.DNG`).
 
 ### 4. Multi-Vault Google Drive (Login 1-Klik & OAuth Kustom)
-- **Mode Login 1-Klik (Direkomendasikan)**: Menggunakan engine resmi Rclone yang sudah terverifikasi — langsung login lewat browser tanpa perlu membuat proyek Google Cloud Console, tanpa file `credentials.json`, dan bebas batas kedaluwarsa token 7 hari.
-- **Mode OAuth Kustom (`credentials.json`)**: Mendukung kredensial Google Cloud pribadi dengan penyimpanan rahasia terenkripsi **Windows DPAPI**.
+- **Mode Login 1-Klik (Direkomendasikan)**: Menggunakan engine resmi Rclone yang sudah terverifikasi — langsung login lewat browser tanpa perlu membuat proyek Google Cloud Console, tanpa file `credentials.json`, bebas batas kedaluwarsa token 7 hari, dan seluruh token tersimpan terenkripsi **Windows DPAPI** (`rclone_vault.dpapi`).
+- **Mode OAuth Kustom (`credentials.json`)**: Mendukung kredensial Google Cloud pribadi dengan enkripsi penuh **Windows DPAPI** untuk `credentials.json` maupun token akses/refresh per akun.
 - **Pemantauan Kuota Cerdas**: Menampilkan sisa ruang akurat untuk akun Gmail personal maupun pemakaian aktual untuk akun organisasi / Google Workspace, serta memudahkan pergantian **Target Upload Aktif** kapan saja.
 
 ### 5. Mesin Sinkronisasi Tangguh & Quick Offload (Cabut SD Cepat)
@@ -80,12 +81,12 @@ Mengelola rekaman video drone beresolusi tinggi (2.7K / 4K / 5.1K) sering kali m
 
 ### 7. Kosongkan Ruang Kartu Memori Tanpa Risiko (*Verified Free Up Space*)
 - Hanya menampilkan dan mengizinkan penghapusan file lokal di kartu SD yang **terbukti memiliki salinan identik 100% (Ukuran Byte + MD5 Checksum)** di Google Drive.
-- Dilengkapi opsi **verifikasi langsung (*live check*) ke server Google Drive** tepat sebelum file dihapus, sementara klip yang belum ter-upload dikunci secara otomatis.
+- Wajib menjalankan **verifikasi langsung (*mandatory live check*) ke server Google Drive** tepat sebelum setiap file dihapus (fail-closed bila jaringan terputus atau file berubah/masuk Trash), sementara klip yang belum ter-upload dikunci secara otomatis.
 
 ### 8. Manajer File Drive, Dwibahasa, Tema Mica & Auto-Update
 - **Manajer File Google Drive Terpadu**: Jelajahi folder cloud, buat folder baru, upload manual, unduh ke PC, ubah nama, dan hapus berkas langsung di dalam aplikasi.
 - **Personalisasi Antarmuka**: Mendukung **Bahasa Indonesia** & **English** secara *real-time*, serta tema visual Windows 11 *Mica* (*Gelap Sinematik*, *Terang*, atau *Ikuti Sistem*).
-- **Log Diagnostik & Auto-Update**: Pencatatan diagnostik lengkap yang mudah disalin saat terjadi kendala jaringan, ditambah fitur pembaruan aplikasi otomatis dari *GitHub Releases* berverifikasi integritas kriptografi `SHA-256`.
+- **Log Diagnostik & Auto-Update**: Pencatatan diagnostik lengkap yang mudah disalin saat terjadi kendala jaringan, ditambah fitur pembaruan aplikasi otomatis dari *GitHub Releases* dengan verifikasi integritas kriptografi `SHA-256` wajib (*strict fail-closed*).
 
 ---
 
@@ -108,7 +109,7 @@ Unduh paket rilis terbaru melalui halaman [**GitHub Releases**](https://github.c
 - **Opsi 2 — Paket Portable (`SkyVault-win-x64-portable.zip`)**  
   Tanpa instalasi — cukup ekstrak seluruh isi arsip `.zip` ke folder pilihan Anda lalu jalankan `SkyVault.exe`.
 
-> **Persyaratan Sistem:** Windows 10 (64-bit, versi 1809+) atau Windows 11 (64-bit). Seluruh *runtime* .NET 9, Windows App SDK, dan engine `rclone` sudah dibundel secara mandiri (*self-contained*), sehingga pengguna tidak perlu menginstal komponen tambahan.
+> **Persyaratan Sistem:** Windows 10 (64-bit, versi 1809+) atau Windows 11 (64-bit). Seluruh *runtime* .NET 10 LTS, Windows App SDK, dan engine `rclone` sudah dibundel secara mandiri (*self-contained*), sehingga pengguna tidak perlu menginstal komponen tambahan.
 
 ---
 
@@ -121,7 +122,7 @@ SkyVault/
 │   │                         # reverse geocoding, multi-vault sync, Two-Phase Tail Commit, & updater
 │   └── SkyVault.App/         # Antarmuka native WinUI 3 (Mica, MVVM, pemutar cloud, HUD, System Tray)
 ├── tests/
-│   └── SkyVault.Tests/       # Pengujian unit otomatis (xUnit — 36 pengujian inti)
+│   └── SkyVault.Tests/       # Pengujian unit & fault-injection otomatis (xUnit — 71 pengujian)
 ├── installer/
 │   └── SkyVault.iss          # Skrip Inno Setup 6 untuk membangun installer Windows x64
 ├── docs/
@@ -140,10 +141,10 @@ Data konfigurasi dan cache lokal disimpan secara rapi di dalam direktori profil 
 
 ## Cara Build dari Kode Sumber (Pengembang)
 
-Pastikan **.NET 9 SDK** telah terpasang pada Windows 10/11 (`x64`):
+Pastikan **.NET 10 LTS SDK** telah terpasang pada Windows 10/11 (`x64`):
 
 ```powershell
-# 1. Jalankan seluruh unit test otomatis (36 pengujian)
+# 1. Jalankan seluruh unit test & fault-injection test otomatis (71 pengujian)
 dotnet test tests/SkyVault.Tests/SkyVault.Tests.csproj -c Release
 
 # 2. (Opsional untuk mode login 1-Klik lokal) Pastikan binary rclone x64 tersedia di:
@@ -157,3 +158,8 @@ dotnet publish src/SkyVault.App/SkyVault.App.csproj -c Release -r win-x64 -p:Pla
 ```
 
 ---
+
+## Keamanan & Lisensi
+
+- **Kebijakan Keamanan**: Lihat [SECURITY.md](SECURITY.md) untuk detail arsitektur perlindungan token/data serta prosedur pelaporan kerentanan secara privat.
+- **Lisensi**: Proyek ini dilisensikan di bawah **MIT License** — lihat [LICENSE](LICENSE).

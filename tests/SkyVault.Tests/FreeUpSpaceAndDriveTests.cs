@@ -88,7 +88,6 @@ public sealed class FreeUpSpaceAndDriveTests : IDisposable
 
         var (deletedClips, freedBytes, skipped) = await cleanup.ExecuteFreeUpSpaceAsync(
             plan,
-            verifyLiveAgainstServer: true,
             liveVerifier: (_, _, _, _, _) => Task.FromResult(true));
 
         Assert.Equal(1, deletedClips);
@@ -132,7 +131,6 @@ public sealed class FreeUpSpaceAndDriveTests : IDisposable
         var plan = cleanup.BuildFreeUpSpacePlan(_tempDir, [item]);
         var (deleted, _, skipped) = await cleanup.ExecuteFreeUpSpaceAsync(
             plan,
-            verifyLiveAgainstServer: true,
             liveVerifier: (_, _, _, _, _) => Task.FromResult(false)); // Live server says Trashed!
 
         Assert.Equal(0, deleted);

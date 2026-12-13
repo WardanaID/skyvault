@@ -37,8 +37,16 @@
             </StackPanel>
         </Border>
 
-        <CheckBox x:Name="VerifyLiveServerCheck"
-                  IsChecked="True" />
+        <!-- Mandatory Live Verification Policy -->
+        <Border Padding="11,9" CornerRadius="8" Background="#1A38BDF8" BorderBrush="{ThemeResource VaultAccentBrush}" BorderThickness="1">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ic:VaultIcon Symbol="CloudCheckmark" FontSize="18" Foreground="{ThemeResource VaultAccentBrush}" />
+                <TextBlock x:Name="VerifyLiveServerNoticeText"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Width="405" />
+            </StackPanel>
+        </Border>
 
         <ProgressBar x:Name="DeleteProgressBar" Visibility="Collapsed" IsIndeterminate="False" Maximum="100" />
         <TextBlock x:Name="DeleteStatusText" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" Visibility="Collapsed" />

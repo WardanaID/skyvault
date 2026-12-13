@@ -22,8 +22,7 @@ public sealed partial class FreeUpSpaceDialog : ContentDialog
         PrimaryButtonText = loc["FreeUpConfirm"];
         CloseButtonText = loc.Cancel;
         SafeNoticeText.Text = loc["FreeUpSafeNotice"];
-        VerifyLiveServerCheck.Content = loc["FreeUpVerifyLiveCheck"];
-        VerifyLiveServerCheck.IsChecked = _viewModel.Settings.VerifyLiveBeforeDelete;
+        VerifyLiveServerNoticeText.Text = loc["FreeUpVerifyLiveCheck"];
 
         TotalReclaimHeaderText.Text = loc.Format("FreeUpSummaryHeaderFormat", UnifiedFootageItem.FormatBytes(plan.TotalReclaimableBytes));
         BreakdownLinesText.Text = loc.Format(
@@ -59,10 +58,8 @@ public sealed partial class FreeUpSpaceDialog : ContentDialog
                 DeleteStatusText.Text = loc.Format("FreeUpCleaningProgressFormat", p.Current, p.Total, p.FileName);
             });
 
-            bool verifyLive = VerifyLiveServerCheck.IsChecked == true;
             var (deleted, freedBytes, skipped) = await _viewModel.StagingService.ExecuteFreeUpSpaceAsync(
                 _plan,
-                verifyLive,
                 (accId, driveFileId, size, md5, ct) => _viewModel.VerifyCloudFileLiveDualProviderAsync(accId, driveFileId, size, md5, ct),
                 progress);
 

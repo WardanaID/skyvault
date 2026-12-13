@@ -24,7 +24,9 @@ public sealed partial class RcloneDriveService
     private readonly SkyVaultDatabase _database;
     private readonly DriveResumableUploadEngine _uploadEngine;
     private readonly string _appDataRoot;
-    private readonly string _configPath;
+    private readonly string _encryptedConfigPath;
+    private readonly string _legacyPlaintextConfigPath;
+    private readonly object _configIoLock = new();
     private readonly SemaphoreSlim _provisionLock = new(1, 1);
     private readonly SemaphoreSlim _tokenRefreshLock = new(1, 1);
 
@@ -39,12 +41,14 @@ public sealed partial class RcloneDriveService
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SkyVault");
         Directory.CreateDirectory(_appDataRoot);
-        _configPath = Path.Combine(_appDataRoot, "rclone_vault.conf");
-        if (!File.Exists(_configPath))
-        {
-            File.WriteAllText(_configPath, string.Empty, Encoding.UTF8);
-        }
+        _encryptedConfigPath = Path.Combine(_appDataRoot, "rclone_vault.dpapi");
+        _legacyPlaintextConfigPath = Path.Combine(_appDataRoot, "rclone_vault.conf");
+
+        CleanupOrphanedEphemeralConfigs();
+        MigrateLegacyPlaintextConfigIfPresent();
     }
+
+    public string EncryptedVaultPath => _encryptedConfigPath;
 
     public async Task<string> EnsureRcloneExecutableAsync(CancellationToken cancellationToken = default)
     {
@@ -150,14 +154,17 @@ public sealed partial class RcloneDriveService
 
             try
             {
-                await RunProcessCaptureAsync(
-                    rcloneExe,
-                    ["about", $"{remoteName}:", "--json", "--low-level-retries", "2", "--contimeout", "10s", "--config", _configPath],
-                    refreshTimeoutCts.Token).ConfigureAwait(false);
+                await WithEphemeralConfigAsync(
+                    remoteName,
+                    syncBackUpdatedTokens: true,
+                    cfgPath => RunProcessCaptureAsync(
+                        rcloneExe,
+                        ["about", $"{remoteName}:", "--json", "--low-level-retries", "2", "--contimeout", "10s", "--config", cfgPath],
+                        refreshTimeoutCts.Token)).ConfigureAwait(false);
             }
             catch
             {
-                // Even if drive.googleapis.com returns 403 rateLimitExceeded, oauth2.googleapis.com/token refresh already succeeded and updated rclone_vault.conf!
+                // Even if drive.googleapis.com returns 403 rateLimitExceeded, oauth2.googleapis.com/token refresh already succeeded and updated the ephemeral config!
             }
 
             if (TryReadTokenFromVaultConfig(remoteName, out string refreshedToken, out _) &&
@@ -177,14 +184,14 @@ public sealed partial class RcloneDriveService
         }
     }
 
-    private bool TryReadTokenFromVaultConfig(string remoteName, out string accessToken, out DateTimeOffset expiryUtc)
+    internal bool TryReadTokenFromVaultConfig(string remoteName, out string accessToken, out DateTimeOffset expiryUtc)
     {
         accessToken = string.Empty;
         expiryUtc = DateTimeOffset.MinValue;
 
-        if (!File.Exists(_configPath)) return false;
+        string content = ReadDecryptedVaultConfigText();
+        if (string.IsNullOrWhiteSpace(content)) return false;
 
-        string content = File.ReadAllText(_configPath, Encoding.UTF8);
         var sectionMatch = Regex.Match(
             content,
             $@"\[{Regex.Escape(remoteName)}\](?<body>[^\[]*)",
@@ -333,82 +340,88 @@ public sealed partial class RcloneDriveService
         return (false, accountSnapshot.Email, accountSnapshot.DisplayName, accountSnapshot.QuotaUsedBytes, accountSnapshot.QuotaTotalBytes);
     }
 
-    private async Task<string?> RunAuthorizeImmediateCaptureAsync(string rcloneExe, CancellationToken ct)
+    private Task<string?> RunAuthorizeImmediateCaptureAsync(string rcloneExe, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = rcloneExe,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        psi.ArgumentList.Add("authorize");
-        psi.ArgumentList.Add("drive");
-        psi.ArgumentList.Add("--config");
-        psi.ArgumentList.Add(_configPath);
-
-        using var proc = new Process { StartInfo = psi };
-        try
-        {
-            proc.Start();
-
-            using var reg = ct.Register(() =>
+        return WithEphemeralConfigAsync(
+            scopeRemoteName: null,
+            syncBackUpdatedTokens: false,
+            async cfgPath =>
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-            });
+                var psi = new ProcessStartInfo
+                {
+                    FileName = rcloneExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                psi.ArgumentList.Add("authorize");
+                psi.ArgumentList.Add("drive");
+                psi.ArgumentList.Add("--config");
+                psi.ArgumentList.Add(cfgPath);
 
-            var captured = new StringBuilder();
-            var tcsToken = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            async Task PumpStreamAsync(StreamReader reader)
-            {
+                using var proc = new Process { StartInfo = psi };
                 try
                 {
-                    while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+                    proc.Start();
+
+                    using var reg = ct.Register(() =>
                     {
-                        lock (captured)
+                        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    });
+
+                    var captured = new StringBuilder();
+                    var tcsToken = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                    async Task PumpStreamAsync(StreamReader reader)
+                    {
+                        try
                         {
-                            captured.AppendLine(line);
-                            if (line.Contains("<---End paste", StringComparison.Ordinal) ||
-                                (line.TrimStart().StartsWith('{') && line.Contains("\"access_token\"", StringComparison.Ordinal)))
+                            while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
                             {
-                                var found = ExtractTokenJsonFromAuthorizeOutput(captured.ToString());
-                                if (!string.IsNullOrWhiteSpace(found))
+                                lock (captured)
                                 {
-                                    tcsToken.TrySetResult(found);
-                                    return;
+                                    captured.AppendLine(line);
+                                    if (line.Contains("<---End paste", StringComparison.Ordinal) ||
+                                        (line.TrimStart().StartsWith('{') && line.Contains("\"access_token\"", StringComparison.Ordinal)))
+                                    {
+                                        var found = ExtractTokenJsonFromAuthorizeOutput(captured.ToString());
+                                        if (!string.IsNullOrWhiteSpace(found))
+                                        {
+                                            tcsToken.TrySetResult(found);
+                                            return;
+                                        }
+                                    }
                                 }
                             }
                         }
+                        catch
+                        {
+                        }
                     }
+
+                    Task pumpOut = PumpStreamAsync(proc.StandardOutput);
+                    Task pumpErr = PumpStreamAsync(proc.StandardError);
+                    Task exitTask = proc.WaitForExitAsync(ct);
+
+                    await Task.WhenAny(tcsToken.Task, exitTask).ConfigureAwait(false);
+
+                    if (tcsToken.Task.IsCompletedSuccessfully && !string.IsNullOrWhiteSpace(tcsToken.Task.Result))
+                    {
+                        await Task.Delay(120, CancellationToken.None).ConfigureAwait(false);
+                        return tcsToken.Task.Result;
+                    }
+
+                    await Task.WhenAll(pumpOut, pumpErr).ConfigureAwait(false);
+                    return ExtractTokenJsonFromAuthorizeOutput(captured.ToString());
                 }
-                catch
+                finally
                 {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
                 }
-            }
-
-            Task pumpOut = PumpStreamAsync(proc.StandardOutput);
-            Task pumpErr = PumpStreamAsync(proc.StandardError);
-            Task exitTask = proc.WaitForExitAsync(ct);
-
-            await Task.WhenAny(tcsToken.Task, exitTask).ConfigureAwait(false);
-
-            if (tcsToken.Task.IsCompletedSuccessfully && !string.IsNullOrWhiteSpace(tcsToken.Task.Result))
-            {
-                await Task.Delay(120, CancellationToken.None).ConfigureAwait(false);
-                return tcsToken.Task.Result;
-            }
-
-            await Task.WhenAll(pumpOut, pumpErr).ConfigureAwait(false);
-            return ExtractTokenJsonFromAuthorizeOutput(captured.ToString());
-        }
-        finally
-        {
-            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-        }
+            });
     }
 
     public async Task<CloudIndexSyncResult> SyncAccountCloudIndexAsync(
@@ -561,10 +574,13 @@ public sealed partial class RcloneDriveService
             ? $"{account.AccountId}:"
             : $"{account.AccountId}:{cleanFolder}";
 
-        var (exit, json, err) = await RunProcessCaptureAsync(
-            rcloneExe,
-            ["lsjson", remoteTarget, "--hash", "--max-depth", "1", "--config", _configPath],
-            cancellationToken).ConfigureAwait(false);
+        var (exit, json, err) = await WithEphemeralConfigAsync(
+            account.AccountId,
+            syncBackUpdatedTokens: true,
+            cfgPath => RunProcessCaptureAsync(
+                rcloneExe,
+                ["lsjson", remoteTarget, "--hash", "--max-depth", "1", "--config", cfgPath],
+                cancellationToken)).ConfigureAwait(false);
 
         if (exit != 0)
         {
@@ -631,10 +647,13 @@ public sealed partial class RcloneDriveService
             ? $"{account.AccountId}:{newFolderName.Trim()}"
             : $"{account.AccountId}:{cleanParent}/{newFolderName.Trim()}";
 
-        var (exit, _, err) = await RunProcessCaptureAsync(
-            rcloneExe,
-            ["mkdir", target, "--config", _configPath],
-            cancellationToken).ConfigureAwait(false);
+        var (exit, _, err) = await WithEphemeralConfigAsync(
+            account.AccountId,
+            syncBackUpdatedTokens: true,
+            cfgPath => RunProcessCaptureAsync(
+                rcloneExe,
+                ["mkdir", target, "--config", cfgPath],
+                cancellationToken)).ConfigureAwait(false);
 
         if (exit != 0)
         {
@@ -656,10 +675,13 @@ public sealed partial class RcloneDriveService
         string? parentDir = Path.GetDirectoryName(oldRel)?.Replace('\\', '/');
         string newRel = string.IsNullOrWhiteSpace(parentDir) ? newName.Trim() : $"{parentDir}/{newName.Trim()}";
 
-        var (exit, _, err) = await RunProcessCaptureAsync(
-            rcloneExe,
-            ["moveto", $"{account.AccountId}:{oldRel}", $"{account.AccountId}:{newRel}", "--config", _configPath],
-            cancellationToken).ConfigureAwait(false);
+        var (exit, _, err) = await WithEphemeralConfigAsync(
+            account.AccountId,
+            syncBackUpdatedTokens: true,
+            cfgPath => RunProcessCaptureAsync(
+                rcloneExe,
+                ["moveto", $"{account.AccountId}:{oldRel}", $"{account.AccountId}:{newRel}", "--config", cfgPath],
+                cancellationToken)).ConfigureAwait(false);
 
         if (exit != 0)
         {
@@ -679,10 +701,13 @@ public sealed partial class RcloneDriveService
         string rel = NormalizeDriveRelativePath(item.RelativePath);
         string cmd = item.IsDirectory ? "purge" : "deletefile";
 
-        var (exit, _, err) = await RunProcessCaptureAsync(
-            rcloneExe,
-            [cmd, $"{account.AccountId}:{rel}", "--config", _configPath],
-            cancellationToken).ConfigureAwait(false);
+        var (exit, _, err) = await WithEphemeralConfigAsync(
+            account.AccountId,
+            syncBackUpdatedTokens: true,
+            cfgPath => RunProcessCaptureAsync(
+                rcloneExe,
+                [cmd, $"{account.AccountId}:{rel}", "--config", cfgPath],
+                cancellationToken)).ConfigureAwait(false);
 
         if (exit != 0)
         {
@@ -704,23 +729,30 @@ public sealed partial class RcloneDriveService
         string rel = NormalizeDriveRelativePath(item.RelativePath);
         string localTarget = Path.Combine(destinationFolder, item.Name);
 
-        var args = new List<string>
-        {
-            item.IsDirectory ? "copy" : "copyto",
-            $"{account.AccountId}:{rel}",
-            localTarget,
-            "--stats", "150ms",
-            "--use-json-log",
-            "-v",
-            "--config", _configPath
-        };
+        await WithEphemeralConfigAsync(
+            account.AccountId,
+            syncBackUpdatedTokens: true,
+            async cfgPath =>
+            {
+                var args = new List<string>
+                {
+                    item.IsDirectory ? "copy" : "copyto",
+                    $"{account.AccountId}:{rel}",
+                    localTarget,
+                    "--stats", "150ms",
+                    "--use-json-log",
+                    "-v",
+                    "--config", cfgPath
+                };
 
-        await RunUploadWithJsonStatsAsync(
-            rcloneExe,
-            args,
-            Math.Max(1, item.SizeBytes),
-            p => progress?.Report((p.Bytes, p.Speed)),
-            cancellationToken).ConfigureAwait(false);
+                await RunUploadWithJsonStatsAsync(
+                    rcloneExe,
+                    args,
+                    Math.Max(1, item.SizeBytes),
+                    p => progress?.Report((p.Bytes, p.Speed)),
+                    cancellationToken).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
     }
 
     public async Task UploadLocalFileToDriveFolderAsync(
@@ -737,24 +769,31 @@ public sealed partial class RcloneDriveService
             ? $"{account.AccountId}:{fileName}"
             : $"{account.AccountId}:{cleanFolder}/{fileName}";
 
-        var args = new List<string>
-        {
-            "copyto",
-            localFilePath,
-            remoteDest,
-            "--drive-chunk-size", "2M",
-            "--stats", "150ms",
-            "--use-json-log",
-            "-v",
-            "--config", _configPath
-        };
+        await WithEphemeralConfigAsync(
+            account.AccountId,
+            syncBackUpdatedTokens: true,
+            async cfgPath =>
+            {
+                var args = new List<string>
+                {
+                    "copyto",
+                    localFilePath,
+                    remoteDest,
+                    "--drive-chunk-size", "2M",
+                    "--stats", "150ms",
+                    "--use-json-log",
+                    "-v",
+                    "--config", cfgPath
+                };
 
-        await RunUploadWithJsonStatsAsync(
-            rcloneExe,
-            args,
-            new FileInfo(localFilePath).Length,
-            p => progress?.Report((p.Bytes, p.Speed)),
-            cancellationToken).ConfigureAwait(false);
+                await RunUploadWithJsonStatsAsync(
+                    rcloneExe,
+                    args,
+                    new FileInfo(localFilePath).Length,
+                    p => progress?.Report((p.Bytes, p.Speed)),
+                    cancellationToken).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
     }
 
     public async Task<bool> VerifyCloudFileLiveViaRcloneAsync(
@@ -794,10 +833,13 @@ public sealed partial class RcloneDriveService
 
             string rcloneExe = await EnsureRcloneExecutableAsync(cancellationToken).ConfigureAwait(false);
             string target = $"{account.AccountId}:{relativeFolderPath}/{fileName}";
-            var (exit, lsJson, _) = await RunProcessCaptureAsync(
-                rcloneExe,
-                ["lsjson", target, "--hash", "--config", _configPath],
-                cancellationToken).ConfigureAwait(false);
+            var (exit, lsJson, _) = await WithEphemeralConfigAsync(
+                account.AccountId,
+                syncBackUpdatedTokens: true,
+                cfgPath => RunProcessCaptureAsync(
+                    rcloneExe,
+                    ["lsjson", target, "--hash", "--config", cfgPath],
+                    cancellationToken)).ConfigureAwait(false);
 
             if (exit != 0 || string.IsNullOrWhiteSpace(lsJson)) return false;
 
@@ -972,34 +1014,200 @@ public sealed partial class RcloneDriveService
         return path.Replace('\\', '/').Trim('/');
     }
 
-    private void WriteOrUpdateDriveRemoteInConfig(string remoteName, string tokenJson)
+    internal void WriteOrUpdateDriveRemoteInConfig(string remoteName, string tokenJson)
     {
-        string existing = File.Exists(_configPath) ? File.ReadAllText(_configPath, Encoding.UTF8) : string.Empty;
-        var sectionRegex = new Regex($@"\[{Regex.Escape(remoteName)}\][^\[]*", RegexOptions.Multiline);
-        existing = sectionRegex.Replace(existing, string.Empty).Trim();
-
-        var sb = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(existing))
+        lock (_configIoLock)
         {
-            sb.AppendLine(existing);
-            sb.AppendLine();
+            string existing = ReadDecryptedVaultConfigTextUnsafe();
+            var sectionRegex = new Regex($@"\[{Regex.Escape(remoteName)}\][^\[]*", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            existing = sectionRegex.Replace(existing, string.Empty).Trim();
+
+            var sb = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(existing))
+            {
+                sb.AppendLine(existing);
+                sb.AppendLine();
+            }
+
+            sb.AppendLine($"[{remoteName}]");
+            sb.AppendLine("type = drive");
+            sb.AppendLine("scope = drive");
+            sb.AppendLine($"token = {tokenJson.Replace("\r", "").Replace("\n", "")}");
+
+            WriteEncryptedVaultConfigTextUnsafe(sb.ToString());
         }
-
-        sb.AppendLine($"[{remoteName}]");
-        sb.AppendLine("type = drive");
-        sb.AppendLine("scope = drive");
-        sb.AppendLine($"token = {tokenJson.Replace("\r", "").Replace("\n", "")}");
-
-        File.WriteAllText(_configPath, sb.ToString(), Encoding.UTF8);
     }
 
     public void RemoveRemoteFromConfig(string remoteName)
     {
-        if (!File.Exists(_configPath)) return;
-        string existing = File.ReadAllText(_configPath, Encoding.UTF8);
-        var sectionRegex = new Regex($@"\[{Regex.Escape(remoteName)}\][^\[]*", RegexOptions.Multiline);
-        string updated = sectionRegex.Replace(existing, string.Empty).Trim();
-        File.WriteAllText(_configPath, updated, Encoding.UTF8);
+        lock (_configIoLock)
+        {
+            string existing = ReadDecryptedVaultConfigTextUnsafe();
+            if (string.IsNullOrWhiteSpace(existing)) return;
+            var sectionRegex = new Regex($@"\[{Regex.Escape(remoteName)}\][^\[]*", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            string updated = sectionRegex.Replace(existing, string.Empty).Trim();
+            WriteEncryptedVaultConfigTextUnsafe(updated);
+        }
+    }
+
+    private void MigrateLegacyPlaintextConfigIfPresent()
+    {
+        lock (_configIoLock)
+        {
+            if (!File.Exists(_legacyPlaintextConfigPath)) return;
+
+            try
+            {
+                string legacyText = File.ReadAllText(_legacyPlaintextConfigPath, Encoding.UTF8).Trim();
+                if (!string.IsNullOrWhiteSpace(legacyText))
+                {
+                    string existingEncrypted = ReadDecryptedVaultConfigTextUnsafe().Trim();
+                    string merged = string.IsNullOrWhiteSpace(existingEncrypted)
+                        ? legacyText
+                        : $"{existingEncrypted}\n\n{legacyText}";
+                    WriteEncryptedVaultConfigTextUnsafe(merged);
+                    AppDiagnosticsLogger.LogInfo("Auth", "Konfigurasi token Rclone plaintext lama berhasil dimigrasikan ke rclone_vault.dpapi terenkripsi DPAPI.");
+                }
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticsLogger.LogWarning("Auth", $"Gagal memigrasikan rclone_vault.conf lama: {ex.Message}");
+                return;
+            }
+
+            DpapiTokenProtector.SecureDeleteFile(_legacyPlaintextConfigPath);
+        }
+    }
+
+    private void CleanupOrphanedEphemeralConfigs()
+    {
+        try
+        {
+            foreach (string file in Directory.GetFiles(_appDataRoot, ".rclone_ephemeral_*.conf"))
+            {
+                DpapiTokenProtector.SecureDeleteFile(file);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private string ReadDecryptedVaultConfigText()
+    {
+        lock (_configIoLock)
+        {
+            return ReadDecryptedVaultConfigTextUnsafe();
+        }
+    }
+
+    private string ReadDecryptedVaultConfigTextUnsafe()
+    {
+        if (!File.Exists(_encryptedConfigPath)) return string.Empty;
+
+        try
+        {
+            byte[] encrypted = File.ReadAllBytes(_encryptedConfigPath);
+            if (encrypted.Length == 0) return string.Empty;
+            return DpapiTokenProtector.UnprotectToString(encrypted);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLogger.LogError("Auth", $"Gagal mendekripsi rclone_vault.dpapi: {ex.Message}");
+            return string.Empty;
+        }
+    }
+
+    private void WriteEncryptedVaultConfigTextUnsafe(string content)
+    {
+        DpapiTokenProtector.WriteProtectedStringAtomic(_encryptedConfigPath, content ?? string.Empty);
+    }
+
+    private static string ExtractRemoteSection(string fullIni, string remoteName)
+    {
+        if (string.IsNullOrWhiteSpace(fullIni) || string.IsNullOrWhiteSpace(remoteName)) return string.Empty;
+        var match = Regex.Match(
+            fullIni,
+            $@"\[{Regex.Escape(remoteName)}\][^\[]*",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        return match.Success ? match.Value.Trim() + Environment.NewLine : string.Empty;
+    }
+
+    private void MergeUpdatedRemoteSectionIntoVault(string remoteName, string ephemeralIniContent)
+    {
+        string updatedSection = ExtractRemoteSection(ephemeralIniContent, remoteName).Trim();
+        if (string.IsNullOrWhiteSpace(updatedSection)) return;
+
+        lock (_configIoLock)
+        {
+            string currentFull = ReadDecryptedVaultConfigTextUnsafe();
+            string currentSection = ExtractRemoteSection(currentFull, remoteName).Trim();
+            if (string.Equals(currentSection, updatedSection, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var sectionRegex = new Regex($@"\[{Regex.Escape(remoteName)}\][^\[]*", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            string withoutRemote = sectionRegex.Replace(currentFull, string.Empty).Trim();
+
+            var sb = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(withoutRemote))
+            {
+                sb.AppendLine(withoutRemote);
+                sb.AppendLine();
+            }
+            sb.AppendLine(updatedSection);
+            WriteEncryptedVaultConfigTextUnsafe(sb.ToString());
+        }
+    }
+
+    private async Task<T> WithEphemeralConfigAsync<T>(
+        string? scopeRemoteName,
+        bool syncBackUpdatedTokens,
+        Func<string, Task<T>> operation)
+    {
+        string ephemeralPath = Path.Combine(_appDataRoot, $".rclone_ephemeral_{Guid.NewGuid():N}.conf");
+        try
+        {
+            string scopedContent = string.Empty;
+            if (!string.IsNullOrWhiteSpace(scopeRemoteName))
+            {
+                string fullContent = ReadDecryptedVaultConfigText();
+                scopedContent = ExtractRemoteSection(fullContent, scopeRemoteName);
+            }
+
+            await File.WriteAllTextAsync(ephemeralPath, scopedContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+            try
+            {
+                File.SetAttributes(ephemeralPath, FileAttributes.Hidden | FileAttributes.Temporary);
+            }
+            catch
+            {
+            }
+
+            return await operation(ephemeralPath).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                if (syncBackUpdatedTokens &&
+                    !string.IsNullOrWhiteSpace(scopeRemoteName) &&
+                    File.Exists(ephemeralPath))
+                {
+                    string updatedScoped = File.ReadAllText(ephemeralPath, Encoding.UTF8);
+                    MergeUpdatedRemoteSectionIntoVault(scopeRemoteName, updatedScoped);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticsLogger.LogWarning("Auth", $"Gagal menyinkronkan ulang token Rclone terenkripsi: {ex.Message}");
+            }
+            finally
+            {
+                DpapiTokenProtector.SecureDeleteFile(ephemeralPath);
+            }
+        }
     }
 
     private static async Task<(int ExitCode, string StdOut, string StdErr)> RunProcessCaptureAsync(

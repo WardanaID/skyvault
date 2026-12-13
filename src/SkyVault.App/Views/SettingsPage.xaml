@@ -94,8 +94,8 @@
 
                     <CheckBox x:Name="VerifyLiveCheck"
                               Content="{x:Bind ViewModel.Loc.SettingsLiveVerify, Mode=OneWay}"
-                              Checked="OnToggleChanged"
-                              Unchecked="OnToggleChanged" />
+                              IsChecked="True"
+                              IsEnabled="False" />
                 </StackPanel>
             </Border>
 

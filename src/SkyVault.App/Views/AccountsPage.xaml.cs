@@ -165,6 +165,10 @@ public sealed partial class AccountsPage : Page
                 {
                     ViewModel.RcloneService.RemoveRemoteFromConfig(acc.AccountId);
                 }
+                else
+                {
+                    ViewModel.AuthService.RemoveAccountTokens(acc.AccountId);
+                }
                 await ViewModel.Database.RemoveAccountAsync(acc.AccountId);
             });
             await ViewModel.ReloadAccountsAsync();

@@ -37,6 +37,7 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _activeScanCts;
     private CancellationTokenSource _workerCts = new();
     private CancellationTokenSource? _activeJobCts;
+    private TaskCompletionSource<bool>? _activeJobExitTcs;
     private string? _activeUploadingJobId;
     private bool _workerRunning;
     private CancellationTokenSource? _copyCts;
@@ -1989,15 +1990,26 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task CancelJobAsync(UploadJobRecord job)
     {
         bool wasActiveUploading = string.Equals(_activeUploadingJobId, job.JobId, StringComparison.Ordinal);
+        Task? activeExitWait = null;
         if (wasActiveUploading)
         {
+            activeExitWait = _activeJobExitTcs?.Task;
             try { _activeJobCts?.Cancel(); } catch { }
         }
 
-        await Task.Run(async () =>
+        if (activeExitWait is not null)
         {
-            StagingService.CleanStagedCopyIfPresent(job);
+            await Task.WhenAny(activeExitWait, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+        }
+
+        StagingCleanupResult stagingOutcome = await Task.Run(async () =>
+        {
+            // ZERO-DATA-LOSS GUARD: Protect Quick Offload staging files when cancelling an upload.
+            var outcome = await StagingService.CleanStagedCopyOnCancelAsync(
+                job,
+                allowDeleteWhenSourceVerifiedIntact: false).ConfigureAwait(false);
             await Database.DeleteUploadJobAsync(job.JobId).ConfigureAwait(false);
+            return outcome;
         }).ConfigureAwait(false);
 
         RunOnUi(() =>
@@ -2005,12 +2017,27 @@ public sealed partial class MainViewModel : ObservableObject
             RunningAndQueuedJobs.Remove(job);
             FailedJobs.Remove(job);
             var catalogItem = _masterCatalog.FirstOrDefault(i =>
-                string.Equals(i.LocalFilePath, job.SourcePath, StringComparison.OrdinalIgnoreCase));
+                string.Equals(i.LocalFilePath, job.SourcePath, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(job.StagingPath) &&
+                 string.Equals(i.StagingFilePath, job.StagingPath, StringComparison.OrdinalIgnoreCase)));
             if (catalogItem is not null && !catalogItem.IsSyncedSafe)
             {
                 catalogItem.SyncStatus = FootageSyncStatus.LocalOnly;
                 catalogItem.UploadProgressPercent = 0;
+                if (!stagingOutcome.WasDeleted && !string.IsNullOrWhiteSpace(stagingOutcome.StagingPath))
+                {
+                    catalogItem.StagingFilePath = stagingOutcome.StagingPath;
+                }
             }
+
+            if (!stagingOutcome.WasDeleted && !string.IsNullOrWhiteSpace(stagingOutcome.StagingPath))
+            {
+                RaiseToast(Loc.Format(
+                    "ToastCancelStagedPreservedFormat",
+                    job.FileName,
+                    Path.GetDirectoryName(stagingOutcome.StagingPath) ?? stagingOutcome.StagingPath));
+            }
+
             RefreshTimelineGroupMetadataOnUi();
             RefreshStagingAndQueueMetrics();
         });
@@ -2162,7 +2189,28 @@ public sealed partial class MainViewModel : ObservableObject
                         }
                     });
 
-                    string stagedFile = await StagingService.StageItemToPcAsync(linkedItem, Settings.StagingFolderPath, progress, ct).ConfigureAwait(false);
+                    using var perStageCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var stageExitTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _activeUploadingJobId = job.JobId;
+                    _activeJobCts = perStageCts;
+                    _activeJobExitTcs = stageExitTcs;
+
+                    string stagedFile;
+                    try
+                    {
+                        stagedFile = await StagingService.StageItemToPcAsync(linkedItem, Settings.StagingFolderPath, progress, perStageCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        continue;
+                    }
+                    finally
+                    {
+                        _activeJobCts = null;
+                        _activeUploadingJobId = null;
+                        _activeJobExitTcs = null;
+                        stageExitTcs.TrySetResult(true);
+                    }
 
                     await Database.UpdateUploadJobStateByIdAsync(
                         job.JobId,
@@ -2431,8 +2479,10 @@ public sealed partial class MainViewModel : ObservableObject
                     long bwLimitKbps = Settings.BandwidthLimitKbps;
 
                     using var perJobCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var jobExitTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     _activeUploadingJobId = execInput.JobId;
                     _activeJobCts = perJobCts;
+                    _activeJobExitTcs = jobExitTcs;
 
                     CloudFileRecord cloudRecord;
                     try
@@ -2453,11 +2503,13 @@ public sealed partial class MainViewModel : ObservableObject
                     {
                         _activeJobCts = null;
                         _activeUploadingJobId = null;
+                        _activeJobExitTcs = null;
+                        jobExitTcs.TrySetResult(true);
                     }
 
                     if (Settings.AutoCleanStaging)
                     {
-                        StagingService.CleanStagedCopyIfPresent(nextJob);
+                        StagingService.CleanStagedCopyAfterVerifiedUpload(nextJob, cloudRecord);
                     }
 
                     _sessionCompletedJobs++;

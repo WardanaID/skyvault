@@ -1,10 +1,8 @@
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Drive.v3;
 using Google.Apis.Services;
-using Google.Apis.Util.Store;
 using SkyVault.Core.Data;
 using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
@@ -30,6 +28,7 @@ public sealed class GoogleAuthService
         _encryptedCredentialsPath = Path.Combine(_appDataRoot, "oauth_client.dpapi");
         _tokensBaseFolder = Path.Combine(_appDataRoot, "Tokens");
         Directory.CreateDirectory(_tokensBaseFolder);
+        MigrateAllLegacyPlaintextTokens();
     }
 
     public bool HasConfiguredCredentials() => File.Exists(_encryptedCredentialsPath);
@@ -61,9 +60,7 @@ public sealed class GoogleAuthService
                     : "Invalid credentials.json format: ClientId or ClientSecret is empty.");
         }
 
-        byte[] plainBytes = Encoding.UTF8.GetBytes(rawJson);
-        byte[] storedBytes = ProtectBytes(plainBytes);
-        File.WriteAllBytes(_encryptedCredentialsPath, storedBytes);
+        DpapiTokenProtector.WriteProtectedStringAtomic(_encryptedCredentialsPath, rawJson);
         return Task.CompletedTask;
     }
 
@@ -78,9 +75,40 @@ public sealed class GoogleAuthService
         }
 
         byte[] encrypted = File.ReadAllBytes(_encryptedCredentialsPath);
-        byte[] plain = UnprotectBytes(encrypted);
-        using var ms = new MemoryStream(plain);
-        return GoogleClientSecrets.FromStream(ms).Secrets;
+        byte[] plain;
+        bool migratedLegacy = false;
+
+        if (DpapiTokenProtector.IsProtectedBlob(encrypted))
+        {
+            plain = DpapiTokenProtector.UnprotectBytes(encrypted);
+        }
+        else
+        {
+            // Backward compatibility: unprotect legacy raw DPAPI blob and upgrade to versioned envelope
+            plain = UnprotectLegacyBytes(encrypted);
+            migratedLegacy = true;
+        }
+
+        try
+        {
+            if (migratedLegacy)
+            {
+                try
+                {
+                    DpapiTokenProtector.WriteProtectedBytesAtomic(_encryptedCredentialsPath, plain);
+                }
+                catch
+                {
+                }
+            }
+
+            using var ms = new MemoryStream(plain);
+            return GoogleClientSecrets.FromStream(ms).Secrets;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+        }
     }
 
     public async Task<GoogleAccountProfile> ConnectNewAccountAsync(
@@ -96,7 +124,7 @@ public sealed class GoogleAuthService
             Scopes,
             "user",
             cancellationToken,
-            new FileDataStore(slotTokenDir, true));
+            new DpapiEncryptedDataStore(slotTokenDir));
 
         using var driveService = new DriveService(new BaseClientService.Initializer
         {
@@ -182,7 +210,7 @@ public sealed class GoogleAuthService
             Scopes,
             "user",
             cancellationToken,
-            new FileDataStore(tokenDir, true));
+            new DpapiEncryptedDataStore(tokenDir));
 
         var service = new DriveService(new BaseClientService.Initializer
         {
@@ -293,22 +321,50 @@ public sealed class GoogleAuthService
         return created.Id;
     }
 
-    private static byte[] ProtectBytes(byte[] plain)
+    public void RemoveAccountTokens(string accountId)
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (string.IsNullOrWhiteSpace(accountId)) return;
+        string tokenDir = Path.Combine(_tokensBaseFolder, SanitizeFileName(accountId));
+        if (!Directory.Exists(tokenDir)) return;
+
+        try
         {
-            return ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+            foreach (string file in Directory.GetFiles(tokenDir))
+            {
+                DpapiTokenProtector.SecureDeleteFile(file);
+            }
+            Directory.Delete(tokenDir, recursive: true);
         }
-        return plain;
+        catch
+        {
+        }
     }
 
-    private static byte[] UnprotectBytes(byte[] encrypted)
+    public int MigrateAllLegacyPlaintextTokens()
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (!Directory.Exists(_tokensBaseFolder)) return 0;
+
+        int migrated = 0;
+        try
+        {
+            foreach (string subDir in Directory.GetDirectories(_tokensBaseFolder))
+            {
+                migrated += new DpapiEncryptedDataStore(subDir).MigratePlaintextFilesInDirectory();
+            }
+        }
+        catch
+        {
+        }
+        return migrated;
+    }
+
+    private static byte[] UnprotectLegacyBytes(byte[] encrypted)
+    {
+        if (OperatingSystem.IsWindows())
         {
             return ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
         }
-        return encrypted;
+        throw new PlatformNotSupportedException("Windows DPAPI credential decryption requires Windows.");
     }
 
     private static string SanitizeFileName(string raw)
