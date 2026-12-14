@@ -21,11 +21,11 @@ public sealed class MapTileCacheService
     public static MapTileCacheService Shared { get; } = new();
 
     private const string UserAgentHeader = "SkyVault-DroneFootageSync/1.0 (Windows x64)";
-    private const int MaxMemoryTiles = 240;
+    private const int MaxMemoryTiles = 420;
     private const long FailureCooldownMs = 20_000;
 
     private readonly HttpClient _http;
-    private readonly SemaphoreSlim _downloadLimiter = new(4, 4);
+    private readonly SemaphoreSlim _downloadLimiter = new(6, 6);
     private readonly string _diskCacheRoot;
     private readonly ConcurrentDictionary<string, byte[]> _memoryTiles = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _memoryOrder = new();
@@ -45,7 +45,7 @@ public sealed class MapTileCacheService
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             ConnectTimeout = TimeSpan.FromSeconds(6),
-            MaxConnectionsPerServer = 4
+            MaxConnectionsPerServer = 6
         };
 
         _http = new HttpClient(handler)

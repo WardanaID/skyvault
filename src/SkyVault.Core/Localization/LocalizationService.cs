@@ -17,6 +17,7 @@ public sealed class LocalizationService : ObservableObject
         // Navigation & App Shell
         ["AppName"] = ("SkyVault", "SkyVault"),
         ["NavTimeline"] = ("Linimasa", "Timeline"),
+        ["NavFlightMap"] = ("Peta Penerbangan", "Flight Map"),
         ["NavSources"] = ("Sumber & Kartu SD", "Sources & SD Cards"),
         ["NavTransfers"] = ("Antrean Sinkronisasi", "Sync Queue"),
         ["NavDriveExplorer"] = ("Manajer File Drive", "Drive File Explorer"),
@@ -601,7 +602,47 @@ public sealed class LocalizationService : ObservableObject
         ["EngineApiBusyRetryFormat"] = ("Jalur API padat, mencoba ulang ({0}/{1})...", "API busy, retrying ({0}/{1})..."),
         ["EngineNetReconnectRetryFormat"] = ("Koneksi sempat terputus, melanjutkan otomatis ({0}/{1})...", "Connection interrupted, auto-resuming ({0}/{1})..."),
         ["EngineWaitingQuotaSlotFormat"] = ("Menunggu celah kuota Google Drive ({0}/{1})...", "Waiting for Google Drive quota slot ({0}/{1})..."),
-        ["EngineQuotaExhaustedError"] = ("Batas percobaan komit terlampaui karena antrean kuota project publik Rclone sedang sangat padat. Gunakan OAuth Kustom (credentials.json pribadi) untuk jalur tanpa antrean.", "Commit retry limit exceeded because the shared Rclone public project quota is heavily congested. Use Custom OAuth (personal credentials.json) for a dedicated queue-free lane.")
+        ["EngineQuotaExhaustedError"] = ("Batas percobaan komit terlampaui karena antrean kuota project publik Rclone sedang sangat padat. Gunakan OAuth Kustom (credentials.json pribadi) untuk jalur tanpa antrean.", "Commit retry limit exceeded because the shared Rclone public project quota is heavily congested. Use Custom OAuth (personal credentials.json) for a dedicated queue-free lane."),
+
+        // Flight Map Page ("Peta Penerbangan")
+        ["FlightMapTitle"] = ("Peta Penerbangan", "Flight Map"),
+        ["FlightMapFilterAll"] = ("Semua", "All"),
+        ["FlightMapFilterCloud"] = ("Cloud", "Cloud"),
+        ["FlightMapFilterMemoryCard"] = ("Kartu Memori", "Memory Card"),
+        ["FlightMapLayerSatellite"] = ("Satelit", "Satellite"),
+        ["FlightMapLayerStreet"] = ("Peta Jalan", "Street"),
+        ["FlightMapTooltipSwitchLayer"] = ("Ganti Tampilan Peta (Satelit / Peta Jalan)", "Switch Map Layer (Satellite / Street)"),
+        ["FlightMapTooltipFitAll"] = ("Pusatkan & tampilkan semua penerbangan", "Center & fit all flights"),
+        ["FlightMapTooltipToggleList"] = ("Tampilkan / sembunyikan daftar penerbangan", "Show / hide flight list"),
+        ["FlightMapTooltipZoomIn"] = ("Perbesar Zoom (+)", "Zoom In (+)"),
+        ["FlightMapTooltipZoomOut"] = ("Perkecil Zoom (-)", "Zoom Out (-)"),
+        ["FlightMapListHeader"] = ("Daftar Penerbangan", "Flight List"),
+        ["FlightMapStatsFormat"] = ("{0} titik  •  {1} footage", "{0} points  •  {1} clips"),
+        ["FlightMapSingleClipStatsFormat"] = ("{0} footage terpetakan", "{0} mapped clips"),
+        ["FlightMapLoadingTrajectory"] = ("Memuat lintasan penerbangan...", "Loading flight path..."),
+        ["FlightMapIndexingGps"] = ("Memuat koordinat penerbangan dari Cloud & Kartu Memori...", "Loading flight GPS coordinates from Cloud & Memory Card..."),
+        ["FlightMapNoTrajectoryNote"] = ("Titik lokasi GPS (tanpa data lintasan .SRT)", "GPS location point (no .SRT path data)"),
+        ["FlightMapHoverPointLabel"] = ("Posisi Hover", "Hover Point"),
+        ["FlightMapPathLengthFormat"] = ("Lintasan {0}", "Path {0}"),
+        ["FlightMapMaxAltFormat"] = ("Maks {0:0} m", "Max {0:0} m"),
+        ["FlightMapBtnPlayFootage"] = ("Putar Footage", "Play Footage"),
+        ["FlightMapBtnFocusPath"] = ("Fokus Lintasan", "Focus Path"),
+        ["FlightMapBtnZoomCluster"] = ("Perbesar Area", "Zoom Into Area"),
+        ["FlightMapClusterCountFormat"] = ("{0} footage terkait", "{0} related clips"),
+        ["FlightMapHoverHint"] = ("Arahkan mouse ke titik untuk melihat animasi lintasan & footage terkait", "Hover over any point to preview animated flight path & related footage"),
+        ["FlightMapPinnedHint"] = ("Titik disematkan • Klik latar peta untuk melepas", "Point pinned • Click map background to unpin"),
+        ["FlightMapLegendSynced"] = ("SD + Cloud", "SD + Cloud"),
+        ["FlightMapLegendCloud"] = ("Cloud", "Cloud"),
+        ["FlightMapLegendLocal"] = ("Kartu Memori", "Memory Card"),
+        ["FlightMapEmptyTitle"] = ("Belum Ada Data Peta Penerbangan", "No Flight Map Data Yet"),
+        ["FlightMapEmptyDesc"] = ("Peta penerbangan menampilkan titik lepas landas & lintasan dari footage linimasa yang memiliki telemetri GPS (.SRT) di Cloud maupun di Kartu Memori.", "The flight map displays takeoff points and flight paths from timeline footage with GPS telemetry (.SRT) stored in the Cloud or on a Memory Card."),
+        ["FlightMapEmptyFilteredTitle"] = ("Tidak Ada Penerbangan yang Cocok", "No Matching Flights"),
+        ["FlightMapEmptyFilteredDesc"] = ("Ubah filter sumber atau kata kunci pencarian untuk melihat penerbangan lainnya di peta.", "Adjust the source filter or search query to view other flights on the map."),
+        ["FlightMapBtnShowAllSources"] = ("Tampilkan Semua Sumber", "Show All Sources"),
+        ["FlightMapUnknownLocation"] = ("Lokasi Penerbangan", "Flight Location"),
+        ["FlightMapReplayPathTip"] = ("Putar ulang animasi lintasan", "Replay flight path animation"),
+        ["FlightMapOpenMediaTip"] = ("Klik untuk memutar footage", "Click to play footage"),
+        ["FlightMapHoverRowHint"] = ("Arahkan ke klip untuk menyorot lintasan, klik untuk memutar", "Hover a clip to spotlight its path, click to play")
     };
 
     public static IReadOnlyCollection<string> RegisteredKeys => Translations.Keys;
@@ -649,6 +690,7 @@ public sealed class LocalizationService : ObservableObject
 
     // Strongly-typed properties for WinUI 3 x:Bind compatibility
     public string NavTimeline => this["NavTimeline"];
+    public string NavFlightMap => this["NavFlightMap"];
     public string NavSources => this["NavSources"];
     public string NavTransfers => this["NavTransfers"];
     public string NavDriveExplorer => this["NavDriveExplorer"];
@@ -818,4 +860,36 @@ public sealed class LocalizationService : ObservableObject
     public string SettingsDiagDesc => this["SettingsDiagDesc"];
     public string SettingsCopyErrorLogsBtn => this["SettingsCopyErrorLogsBtn"];
     public string SettingsOpenFullLogViewerBtn => this["SettingsOpenFullLogViewerBtn"];
+
+    public string FlightMapTitle => this["FlightMapTitle"];
+    public string FlightMapFilterAll => this["FlightMapFilterAll"];
+    public string FlightMapFilterCloud => this["FlightMapFilterCloud"];
+    public string FlightMapFilterMemoryCard => this["FlightMapFilterMemoryCard"];
+    public string FlightMapLayerSatellite => this["FlightMapLayerSatellite"];
+    public string FlightMapLayerStreet => this["FlightMapLayerStreet"];
+    public string FlightMapTooltipSwitchLayer => this["FlightMapTooltipSwitchLayer"];
+    public string FlightMapTooltipFitAll => this["FlightMapTooltipFitAll"];
+    public string FlightMapTooltipToggleList => this["FlightMapTooltipToggleList"];
+    public string FlightMapTooltipZoomIn => this["FlightMapTooltipZoomIn"];
+    public string FlightMapTooltipZoomOut => this["FlightMapTooltipZoomOut"];
+    public string FlightMapListHeader => this["FlightMapListHeader"];
+    public string FlightMapLoadingTrajectory => this["FlightMapLoadingTrajectory"];
+    public string FlightMapIndexingGps => this["FlightMapIndexingGps"];
+    public string FlightMapNoTrajectoryNote => this["FlightMapNoTrajectoryNote"];
+    public string FlightMapBtnPlayFootage => this["FlightMapBtnPlayFootage"];
+    public string FlightMapBtnFocusPath => this["FlightMapBtnFocusPath"];
+    public string FlightMapBtnZoomCluster => this["FlightMapBtnZoomCluster"];
+    public string FlightMapHoverHint => this["FlightMapHoverHint"];
+    public string FlightMapPinnedHint => this["FlightMapPinnedHint"];
+    public string FlightMapLegendSynced => this["FlightMapLegendSynced"];
+    public string FlightMapLegendCloud => this["FlightMapLegendCloud"];
+    public string FlightMapLegendLocal => this["FlightMapLegendLocal"];
+    public string FlightMapEmptyTitle => this["FlightMapEmptyTitle"];
+    public string FlightMapEmptyDesc => this["FlightMapEmptyDesc"];
+    public string FlightMapEmptyFilteredTitle => this["FlightMapEmptyFilteredTitle"];
+    public string FlightMapEmptyFilteredDesc => this["FlightMapEmptyFilteredDesc"];
+    public string FlightMapBtnShowAllSources => this["FlightMapBtnShowAllSources"];
+    public string FlightMapReplayPathTip => this["FlightMapReplayPathTip"];
+    public string FlightMapOpenMediaTip => this["FlightMapOpenMediaTip"];
+    public string FlightMapHoverRowHint => this["FlightMapHoverRowHint"];
 }

@@ -37,6 +37,13 @@ public enum MediaFilterMode
     PhotosAndRawOnly
 }
 
+public enum FlightMapSourceFilter
+{
+    All,
+    Cloud,
+    MemoryCard
+}
+
 public partial class UnifiedFootageItem : ObservableObject
 {
     public string UniqueKey { get; set; } = string.Empty;
@@ -135,9 +142,11 @@ public partial class UnifiedFootageItem : ObservableObject
     private string? _statusMessage;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGpsCoordinates))]
     private double? _latitude;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGpsCoordinates))]
     private double? _longitude;
 
     [ObservableProperty]
@@ -145,6 +154,12 @@ public partial class UnifiedFootageItem : ObservableObject
     private string? _locationName;
 
     public bool HasLocation => !string.IsNullOrWhiteSpace(LocationName);
+
+    public bool HasGpsCoordinates =>
+        Latitude.HasValue && Longitude.HasValue &&
+        !double.IsNaN(Latitude.Value) && !double.IsNaN(Longitude.Value) &&
+        Math.Abs(Latitude.Value) <= 90.0 && Math.Abs(Longitude.Value) <= 180.0 &&
+        (Math.Abs(Latitude.Value) > 0.0001 || Math.Abs(Longitude.Value) > 0.0001);
 
     public bool IsRemovableSource { get; set; }
 

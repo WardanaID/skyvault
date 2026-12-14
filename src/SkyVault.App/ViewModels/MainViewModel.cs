@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -42,6 +43,8 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _workerRunning;
     private CancellationTokenSource? _copyCts;
     private List<UnifiedFootageItem> _masterCatalog = [];
+    private readonly ConcurrentDictionary<string, DroneTrajectorySummary> _flightTrajectoryCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Task<DroneTrajectorySummary>> _inflightTrajectoryLoads = new(StringComparer.OrdinalIgnoreCase);
 
     private int _sessionTotalJobs;
     private int _sessionCompletedJobs;
@@ -148,6 +151,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isScanning;
+
+    [ObservableProperty]
+    private bool _isIndexingFlightCoordinates;
 
     [ObservableProperty]
     private string _statusBannerText = string.Empty;
@@ -325,6 +331,7 @@ public sealed partial class MainViewModel : ObservableObject
     public IReadOnlyList<AppReleaseChangelogEntry> ReleaseChangelogs => _releaseChangelogs;
 
     public event EventHandler<string>? ToastMessageRaised;
+    public event EventHandler? CatalogUpdated;
 
     public MainViewModel(DispatcherQueue dispatcher, SystemTrayService trayService)
     {
@@ -419,6 +426,129 @@ public sealed partial class MainViewModel : ObservableObject
     public List<UnifiedFootageItem> GetVisibleFlatItems()
     {
         return TimelineGroups.SelectMany(g => g.Items).ToList();
+    }
+
+    public IReadOnlyList<UnifiedFootageItem> GetMasterCatalogSnapshot() => _masterCatalog;
+
+    public GoogleAccountProfile? ResolveCloudAccountForItem(UnifiedFootageItem item)
+    {
+        return Accounts.FirstOrDefault(a => a.AccountId == item.CloudAccountId)
+               ?? Accounts.FirstOrDefault(a => string.Equals(a.Email, item.CloudAccountEmail, StringComparison.OrdinalIgnoreCase))
+               ?? ActiveTargetAccount
+               ?? Accounts.FirstOrDefault();
+    }
+
+    private static string BuildTrajectoryCacheKey(UnifiedFootageItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.LocalSrtPath))
+        {
+            return $"LOCALSRT::{item.LocalSrtPath}";
+        }
+        if (!string.IsNullOrWhiteSpace(item.CloudFileId))
+        {
+            return $"CLOUDSRT::{item.CloudFileId}";
+        }
+        return $"ITEM::{item.UniqueKey}";
+    }
+
+    public DroneTrajectorySummary? TryGetCachedFlightTrajectory(UnifiedFootageItem item)
+    {
+        if (item is null) return null;
+        string key = BuildTrajectoryCacheKey(item);
+        return _flightTrajectoryCache.TryGetValue(key, out var cached) ? cached : null;
+    }
+
+    public async Task<DroneTrajectorySummary> GetOrLoadFlightTrajectoryAsync(
+        UnifiedFootageItem item,
+        CancellationToken ct = default)
+    {
+        if (item is null || !item.HasSrt)
+        {
+            return DroneTrajectorySummary.Empty;
+        }
+
+        string cacheKey = BuildTrajectoryCacheKey(item);
+        if (_flightTrajectoryCache.TryGetValue(cacheKey, out var cached))
+        {
+            return cached;
+        }
+
+        var sharedTask = _inflightTrajectoryLoads.GetOrAdd(
+            cacheKey,
+            _ => LoadAndSimplifyFlightTrajectoryCoreAsync(item, cacheKey));
+
+        try
+        {
+            return await sharedTask.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (sharedTask.IsCompleted)
+            {
+                _inflightTrajectoryLoads.TryRemove(cacheKey, out _);
+            }
+        }
+    }
+
+    private async Task<DroneTrajectorySummary> LoadAndSimplifyFlightTrajectoryCoreAsync(
+        UnifiedFootageItem item,
+        string cacheKey)
+    {
+        try
+        {
+            string? srtPath = !string.IsNullOrWhiteSpace(item.LocalSrtPath) && File.Exists(item.LocalSrtPath)
+                ? item.LocalSrtPath
+                : null;
+
+            if (srtPath is null && !string.IsNullOrWhiteSpace(item.StagingFilePath))
+            {
+                string stagedSrt = Path.ChangeExtension(item.StagingFilePath, ".SRT");
+                if (File.Exists(stagedSrt))
+                {
+                    srtPath = stagedSrt;
+                }
+            }
+
+            if (srtPath is null && !string.IsNullOrWhiteSpace(item.CloudFileId))
+            {
+                srtPath = CloudStreams.TryGetCachedCompanionSrtPath(item.CloudFileId);
+            }
+
+            bool triedCloudDownload = false;
+            if (srtPath is null && item.CloudHasCompanionSrt && !string.IsNullOrWhiteSpace(item.CloudFileId))
+            {
+                triedCloudDownload = true;
+                var acc = ResolveCloudAccountForItem(item);
+                if (acc is not null)
+                {
+                    srtPath = await CloudStreams.TryFetchCompanionSrtAsync(
+                        acc,
+                        item.CloudFileId,
+                        item.BaseName).ConfigureAwait(false);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(srtPath) || !File.Exists(srtPath))
+            {
+                // Do not permanently cache transient cloud download failures so retry on next hover works
+                if (!triedCloudDownload)
+                {
+                    _flightTrajectoryCache[cacheKey] = DroneTrajectorySummary.Empty;
+                }
+                return DroneTrajectorySummary.Empty;
+            }
+
+            var frames = await SrtParser.ParseFileAsync(srtPath).ConfigureAwait(false);
+            var fullTrajectory = TelemetryTrajectoryBuilder.Build(frames);
+            var simplified = FlightMapEngine.SimplifyTrajectoryForRendering(fullTrajectory, maxPoints: 480);
+
+            _flightTrajectoryCache[cacheKey] = simplified;
+            return simplified;
+        }
+        catch
+        {
+            return DroneTrajectorySummary.Empty;
+        }
     }
 
     public async Task<AppUpdateCheckResult> CheckForAppUpdatesAsync(bool isManualUserCheck)
@@ -1258,6 +1388,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             if (itemsNeedingCloudSrt.Count > 0)
             {
+                RunOnUi(() => IsIndexingFlightCoordinates = true);
                 var accountsSnapshot = await Database.GetAccountsAsync().ConfigureAwait(false);
                 await Parallel.ForEachAsync(
                     itemsNeedingCloudSrt,
@@ -1293,13 +1424,25 @@ public sealed partial class MainViewModel : ObservableObject
                 return;
             }
 
-            var rawDownloadedEntries = itemsWithCoords
-                .Where(x => x.NewlyDownloaded)
+            var newlyDownloadedList = itemsWithCoords.Where(x => x.NewlyDownloaded).ToList();
+            var rawDownloadedEntries = newlyDownloadedList
                 .SelectMany(x => BuildFootageGeoKeys(x.Item).Select(k => (k, x.Lat, x.Lon, string.Empty)))
                 .ToList();
             if (rawDownloadedEntries.Count > 0)
             {
                 await Database.UpsertFootageGeoBatchAsync(rawDownloadedEntries).ConfigureAwait(false);
+
+                // Publish newly discovered cloud GPS coordinates immediately so Flight Map pins appear without waiting for rate-limited reverse geocoding
+                RunOnUi(() =>
+                {
+                    if (scanToken.IsCancellationRequested) return;
+                    foreach (var entry in newlyDownloadedList)
+                    {
+                        entry.Item.Latitude = entry.Lat;
+                        entry.Item.Longitude = entry.Lon;
+                    }
+                    CatalogUpdated?.Invoke(this, EventArgs.Empty);
+                });
             }
 
             var gridGroups = itemsWithCoords
@@ -1315,19 +1458,6 @@ public sealed partial class MainViewModel : ObservableObject
 
                 if (string.IsNullOrWhiteSpace(locationName))
                 {
-                    var coordsOnly = grp.Where(x => x.NewlyDownloaded).ToList();
-                    if (coordsOnly.Count > 0)
-                    {
-                        RunOnUi(() =>
-                        {
-                            if (scanToken.IsCancellationRequested) return;
-                            foreach (var entry in coordsOnly)
-                            {
-                                entry.Item.Latitude = entry.Lat;
-                                entry.Item.Longitude = entry.Lon;
-                            }
-                        });
-                    }
                     continue;
                 }
 
@@ -1361,6 +1491,7 @@ public sealed partial class MainViewModel : ObservableObject
                     else
                     {
                         RefreshTimelineGroupMetadataOnUi();
+                        CatalogUpdated?.Invoke(this, EventArgs.Empty);
                     }
                 });
             }
@@ -1371,6 +1502,10 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             AppDiagnosticsLogger.LogWarning("Geolocation", $"Background reverse-geocoding terhenti: {ex.Message}");
+        }
+        finally
+        {
+            RunOnUi(() => IsIndexingFlightCoordinates = false);
         }
     }
 
@@ -1449,6 +1584,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         IsEmptyTimeline = TimelineGroups.Count == 0;
         UpdateSelectionMetrics();
+        CatalogUpdated?.Invoke(this, EventArgs.Empty);
     }
 
     partial void OnCardWidthChanged(double value)
