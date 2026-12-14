@@ -1,0 +1,196 @@
+<ContentDialog
+    x:Class="SkyVault.App.Views.Dialogs.CloseTransferWarningDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    DefaultButton="None"
+    Opened="OnDialogOpened">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">560</x:Double>
+    </ContentDialog.Resources>
+
+    <ContentDialog.Title>
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Width="34"
+                    Height="34"
+                    CornerRadius="9"
+                    VerticalAlignment="Center"
+                    Background="#24F59E0B"
+                    BorderBrush="#66F59E0B"
+                    BorderThickness="1">
+                <ic:VaultIcon Symbol="Warning"
+                              FontSize="17"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Foreground="{ThemeResource VaultAmberBrush}" />
+            </Border>
+
+            <TextBlock x:Name="DialogTitleText"
+                       Grid.Column="1"
+                       FontSize="19"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+        </Grid>
+    </ContentDialog.Title>
+
+    <StackPanel Width="480" Spacing="14">
+        <!-- Active Transfer Status Card -->
+        <Border Padding="14,12"
+                CornerRadius="10"
+                Background="{ThemeResource VaultElevatedCardBrush}"
+                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                BorderThickness="1">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Width="32"
+                        Height="32"
+                        CornerRadius="8"
+                        VerticalAlignment="Top"
+                        Margin="0,1,0,0"
+                        Background="#1F38BDF8"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1">
+                    <ic:VaultIcon x:Name="TransferStatusIcon"
+                                  Symbol="ArrowUpload"
+                                  FontSize="15"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Foreground="{ThemeResource VaultAccentBrush}" />
+                </Border>
+
+                <TextBlock x:Name="TransferStatusText"
+                           Grid.Column="1"
+                           FontSize="13.5"
+                           LineHeight="20"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+            </Grid>
+        </Border>
+
+        <!-- Warning Consequence Text -->
+        <TextBlock x:Name="ConsequenceWarningText"
+                   FontSize="13"
+                   LineHeight="19"
+                   TextWrapping="Wrap"
+                   Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+
+        <Border Height="1"
+                Margin="0,2,0,0"
+                Background="{ThemeResource VaultCardBorderBrush}" />
+
+        <!-- Action Buttons: Recommended Full-Width Primary + Balanced Secondary Row -->
+        <StackPanel Spacing="10">
+            <Button x:Name="HideToTrayBtn"
+                    HorizontalAlignment="Stretch"
+                    Padding="16,11"
+                    Click="OnHideToTrayClicked"
+                    Style="{StaticResource VaultPrimaryButtonStyle}">
+                <StackPanel Orientation="Horizontal"
+                            Spacing="9"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <ic:VaultIcon Symbol="MinimizeToTray"
+                                  FontSize="15"
+                                  VerticalAlignment="Center" />
+                    <TextBlock x:Name="HideToTrayBtnText"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="StopAndExitBtn"
+                        Grid.Column="0"
+                        HorizontalAlignment="Stretch"
+                        Padding="12,10"
+                        Click="OnStopAndExitClicked"
+                        Style="{StaticResource VaultSubtleButtonStyle}">
+                    <Button.Resources>
+                        <ResourceDictionary>
+                            <ResourceDictionary.ThemeDictionaries>
+                                <ResourceDictionary x:Key="Default">
+                                    <SolidColorBrush x:Key="ButtonBackground" Color="#1FEF4444" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#33EF4444" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#44EF4444" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#55EF4444" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#88F87171" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#AAF87171" />
+                                    <SolidColorBrush x:Key="ButtonForeground" Color="#FCA5A5" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FECACA" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FEE2E2" />
+                                </ResourceDictionary>
+                                <ResourceDictionary x:Key="Light">
+                                    <SolidColorBrush x:Key="ButtonBackground" Color="#16DC2626" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26DC2626" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#36DC2626" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#55DC2626" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#88DC2626" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#AADC2626" />
+                                    <SolidColorBrush x:Key="ButtonForeground" Color="#B91C1C" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#991B1B" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#7F1D1D" />
+                                </ResourceDictionary>
+                            </ResourceDictionary.ThemeDictionaries>
+                        </ResourceDictionary>
+                    </Button.Resources>
+
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="8"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                        <ic:VaultIcon Symbol="Power"
+                                      FontSize="14"
+                                      VerticalAlignment="Center" />
+                        <TextBlock x:Name="StopAndExitBtnText"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="StayInAppBtn"
+                        Grid.Column="1"
+                        HorizontalAlignment="Stretch"
+                        Padding="12,10"
+                        Click="OnStayInAppClicked"
+                        Style="{StaticResource VaultSubtleButtonStyle}">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="Escape" />
+                    </Button.KeyboardAccelerators>
+
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="8"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                        <ic:VaultIcon Symbol="Undo"
+                                      FontSize="14"
+                                      VerticalAlignment="Center" />
+                        <TextBlock x:Name="StayInAppBtnText"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>

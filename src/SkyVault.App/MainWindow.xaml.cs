@@ -312,30 +312,24 @@ public sealed partial class MainWindow : Window
             try
             {
                 int remaining = ViewModel.RunningAndQueuedJobs.Count;
-                string activeSummary = remaining > 0
-                    ? ViewModel.Loc.Format("CloseWarnUploadBodyFormat", remaining, ViewModel.OverallQueueSummary)
-                    : ViewModel.Loc.Format("CloseWarnCopyBodyFormat", ViewModel.CopyWidgetHeaderText);
-
-                var warnDialog = new ContentDialog
+                var warnDialog = new Views.Dialogs.CloseTransferWarningDialog(
+                    remaining,
+                    ViewModel.OverallQueueSummary,
+                    ViewModel.CopyWidgetHeaderText)
                 {
                     XamlRoot = RootGrid.XamlRoot,
-                    Title = ViewModel.Loc["CloseWarnTitle"],
-                    Content = activeSummary,
-                    PrimaryButtonText = ViewModel.Loc["CloseWarnBtnTray"],
-                    SecondaryButtonText = ViewModel.Loc["CloseWarnBtnExit"],
-                    CloseButtonText = ViewModel.Loc["CloseWarnBtnStay"],
-                    DefaultButton = ContentDialogButton.Primary
+                    RequestedTheme = RootGrid.ActualTheme
                 };
 
-                var choice = await warnDialog.ShowAsync();
-                if (choice == ContentDialogResult.Primary)
+                await warnDialog.ShowAsync();
+                if (warnDialog.SelectedAction == Views.Dialogs.CloseTransferWarningAction.HideToTray)
                 {
                     sender.Hide();
                     ViewModel.TrayService.ShowNotification(
                         ViewModel.Loc["TrayRunningTitle"],
                         ViewModel.Loc["TrayRunningBody"]);
                 }
-                else if (choice == ContentDialogResult.Secondary)
+                else if (warnDialog.SelectedAction == Views.Dialogs.CloseTransferWarningAction.StopAndExit)
                 {
                     ViewModel.StopAllTransfersForExit();
                     App.IsExplicitExitRequested = true;

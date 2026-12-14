@@ -55,7 +55,10 @@ public enum VaultSymbol
     Target,
     MapLayers,
     World,
-    Calendar
+    Calendar,
+    MinimizeToTray,
+    Power,
+    Undo
 }
 
 /// <summary>
@@ -143,6 +146,9 @@ public sealed class VaultIcon : FontIcon
         VaultSymbol.MapLayers => "\uE81E",
         VaultSymbol.World => "\uE909",
         VaultSymbol.Calendar => "\uE787",
+        VaultSymbol.MinimizeToTray => "\uE90E",
+        VaultSymbol.Power => "\uE7E8",
+        VaultSymbol.Undo => "\uE7A7",
         _ => "\uE946"
     };
 }
