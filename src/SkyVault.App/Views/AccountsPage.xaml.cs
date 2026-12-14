@@ -19,6 +19,7 @@ public sealed partial class AccountsPage : Page
     private async void OnOneClickRcloneConnectClicked(object sender, RoutedEventArgs e)
     {
         OneClickConnectBtn.IsEnabled = false;
+        EmptyOneClickConnectBtn.IsEnabled = false;
         ConnectingBanner.Visibility = Visibility.Visible;
         ConnectingStatusText.Text = ViewModel.Loc["AccountsOpeningBrowser"];
 
@@ -31,6 +32,7 @@ public sealed partial class AccountsPage : Page
             // Immediately dismiss login spinner so UI feels instant!
             ConnectingBanner.Visibility = Visibility.Collapsed;
             OneClickConnectBtn.IsEnabled = true;
+            EmptyOneClickConnectBtn.IsEnabled = true;
             ViewModel.RaiseToast(ViewModel.Loc.Format("ToastAccountConnectedIndexingFormat", account.Email));
 
             // Run initial cloud index asynchronously without blocking UI
@@ -53,6 +55,7 @@ public sealed partial class AccountsPage : Page
         {
             ConnectingBanner.Visibility = Visibility.Collapsed;
             OneClickConnectBtn.IsEnabled = true;
+            EmptyOneClickConnectBtn.IsEnabled = true;
             ViewModel.RaiseToast(ViewModel.Loc.Format("ToastOneClickLoginFailedFormat", ex.Message));
         }
     }

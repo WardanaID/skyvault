@@ -25,17 +25,22 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Top">
-                    <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnOpenOAuthWizardClicked">
+                    <Button x:Name="OneClickConnectBtn"
+                            Style="{StaticResource VaultSubtleButtonStyle}"
+                            Click="OnOneClickRcloneConnectClicked"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipRcloneAlternative, Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                            <ic:VaultIcon Symbol="Key" FontSize="14" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnCustomOAuthJson, Mode=OneWay}" />
+                            <ic:VaultIcon Symbol="Flash" FontSize="14" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnConnectOneClick, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="OneClickConnectBtn" Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnOneClickRcloneConnectClicked">
+                    <Button x:Name="PrimaryOAuthConnectBtn"
+                            Style="{StaticResource VaultPrimaryButtonStyle}"
+                            Click="OnOpenOAuthWizardClicked">
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <ic:VaultIcon Symbol="Flash" FontSize="14" />
-                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnConnectOneClick, Mode=OneWay}" />
+                            <ic:VaultIcon Symbol="Key" FontSize="14" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.BtnCustomOAuthJson, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -58,34 +63,98 @@
                 </StackPanel>
             </Border>
 
-            <!-- Empty Accounts Prompt -->
+            <!-- Empty Accounts Prompt (Beginner-Friendly Primary Recommendation: credentials.json) -->
             <Border Style="{StaticResource VaultCardBorderStyle}"
                     Visibility="{x:Bind ViewModel.Accounts.Count, Mode=OneWay, Converter={StaticResource NotEmptyToVis}, ConverterParameter=Invert}">
                 <StackPanel Spacing="14">
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <ic:VaultIcon Symbol="Cloud" FontSize="20" Foreground="{ThemeResource VaultAccentBrush}" />
-                        <TextBlock Text="{x:Bind ViewModel.Loc.AccountsEmptyTitle, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" />
+                        <ic:VaultIcon Symbol="Cloud" FontSize="20" Foreground="{ThemeResource VaultAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{x:Bind ViewModel.Loc.AccountsEmptyTitle, Mode=OneWay}"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Border Padding="8,2"
+                                CornerRadius="10"
+                                Background="#2610B981"
+                                BorderBrush="{ThemeResource VaultEmeraldBrush}"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <ic:VaultIcon Symbol="ShieldCheckmark" FontSize="11" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.AccountsRecommendedBadge, Mode=OneWay}"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Foreground="{ThemeResource VaultEmeraldBrush}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <TextBlock Text="{x:Bind ViewModel.Loc.AccountsEmptyRecommendation, Mode=OneWay}"
                                Foreground="{ThemeResource VaultSecondaryTextBrush}"
                                TextWrapping="Wrap" />
 
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnOneClickRcloneConnectClicked">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <ic:VaultIcon Symbol="Flash" FontSize="14" />
-                                <TextBlock Text="{x:Bind ViewModel.Loc.BtnConnectOneClickNoJson, Mode=OneWay}" />
-                            </StackPanel>
-                        </Button>
+                    <!-- Quick Beginner Step Flow Preview -->
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Padding="10,5" CornerRadius="8" Background="{ThemeResource VaultHudSubCardBrush}" BorderBrush="{ThemeResource VaultCardBorderBrush}" BorderThickness="1">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.AccountsQuickFlowStep1, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+                        </Border>
+                        <ic:VaultIcon Symbol="ChevronRight" FontSize="12" Foreground="{ThemeResource VaultMutedTextBrush}" VerticalAlignment="Center" />
+                        <Border Padding="10,5" CornerRadius="8" Background="{ThemeResource VaultHudSubCardBrush}" BorderBrush="{ThemeResource VaultCardBorderBrush}" BorderThickness="1">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.AccountsQuickFlowStep2, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+                        </Border>
+                        <ic:VaultIcon Symbol="ChevronRight" FontSize="12" Foreground="{ThemeResource VaultMutedTextBrush}" VerticalAlignment="Center" />
+                        <Border Padding="10,5" CornerRadius="8" Background="{ThemeResource VaultHudSubCardBrush}" BorderBrush="{ThemeResource VaultCardBorderBrush}" BorderThickness="1">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.AccountsQuickFlowStep3, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+                        </Border>
+                        <ic:VaultIcon Symbol="ChevronRight" FontSize="12" Foreground="{ThemeResource VaultMutedTextBrush}" VerticalAlignment="Center" />
+                        <Border Padding="10,5" CornerRadius="8" Background="#2210B981" BorderBrush="{ThemeResource VaultEmeraldBrush}" BorderThickness="1">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.AccountsQuickFlowStep4, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                        </Border>
+                    </StackPanel>
 
-                        <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnOpenOAuthWizardClicked">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnOpenOAuthWizardClicked">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ic:VaultIcon Symbol="Key" FontSize="14" />
                                 <TextBlock Text="{x:Bind ViewModel.Loc.BtnUseCustomOAuthFile, Mode=OneWay}" />
                             </StackPanel>
                         </Button>
+
+                        <Button x:Name="EmptyOneClickConnectBtn"
+                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                Click="OnOneClickRcloneConnectClicked"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipRcloneAlternative, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <ic:VaultIcon Symbol="Flash" FontSize="14" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.BtnConnectOneClickNoJson, Mode=OneWay}" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
+
+                    <!-- Transparent Caution Note about Rclone Instability -->
+                    <Border Padding="11,8"
+                            CornerRadius="8"
+                            Background="#1FF59E0B"
+                            BorderBrush="#66F59E0B"
+                            BorderThickness="1">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ic:VaultIcon Grid.Column="0"
+                                          Symbol="Warning"
+                                          FontSize="14"
+                                          Foreground="{ThemeResource VaultAmberBrush}"
+                                          VerticalAlignment="Top"
+                                          Margin="0,1,0,0" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind ViewModel.Loc.AccountsRcloneWarningNote, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                        </Grid>
+                    </Border>
                 </StackPanel>
             </Border>
 
@@ -118,8 +187,26 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Text="{x:Bind Email}" FontSize="16" FontWeight="Bold" />
 
-                                            <Border Padding="7,2" CornerRadius="8" Background="#3338BDF8">
-                                                <TextBlock Text="{x:Bind ProviderBadgeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource VaultAccentBrush}" />
+                                            <!-- Recommended credentials.json Badge -->
+                                            <Border Padding="7,2"
+                                                    CornerRadius="8"
+                                                    Background="#2610B981"
+                                                    Visibility="{x:Bind IsRcloneProvider, Mode=OneWay, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <ic:VaultIcon Symbol="ShieldCheckmark" FontSize="10" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                                                    <TextBlock Text="{x:Bind ProviderBadgeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Alternative Rclone Badge -->
+                                            <Border Padding="7,2"
+                                                    CornerRadius="8"
+                                                    Background="#26F59E0B"
+                                                    Visibility="{x:Bind IsRcloneProvider, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <ic:VaultIcon Symbol="Warning" FontSize="10" Foreground="{ThemeResource VaultAmberBrush}" />
+                                                    <TextBlock Text="{x:Bind ProviderBadgeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource VaultAmberBrush}" />
+                                                </StackPanel>
                                             </Border>
 
                                             <Border Padding="8,2"
@@ -136,6 +223,16 @@
                                     </StackPanel>
 
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                                        <Button Style="{StaticResource VaultSubtleButtonStyle}"
+                                                Tag="{x:Bind}"
+                                                Click="OnOpenOAuthWizardClicked"
+                                                Visibility="{x:Bind IsRcloneProvider, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <ic:VaultIcon Symbol="Key" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
+                                                <TextBlock Text="{x:Bind loc:LocalizationService.Instance.BtnUpgradeToJson, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Button>
+
                                         <Button Style="{StaticResource VaultSubtleButtonStyle}"
                                                 Tag="{x:Bind}"
                                                 Click="OnSetActiveAccountClicked"
@@ -159,6 +256,32 @@
                                         </Button>
                                     </StackPanel>
                                 </Grid>
+
+                                <!-- Gentle In-Place Upgrade Tip for Existing Rclone Accounts -->
+                                <Border Padding="10,7"
+                                        CornerRadius="8"
+                                        Background="#1FF59E0B"
+                                        BorderBrush="#55F59E0B"
+                                        BorderThickness="1"
+                                        Visibility="{x:Bind IsRcloneProvider, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ic:VaultIcon Grid.Column="0"
+                                                      Symbol="Warning"
+                                                      FontSize="13"
+                                                      Foreground="{ThemeResource VaultAmberBrush}"
+                                                      VerticalAlignment="Top"
+                                                      Margin="0,1,0,0" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind loc:LocalizationService.Instance.AccountsRcloneUpgradeNotice, Mode=OneWay}"
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                                    </Grid>
+                                </Border>
 
                                 <StackPanel Spacing="6">
                                     <Grid>

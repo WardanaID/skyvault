@@ -60,9 +60,9 @@ Mengelola rekaman video drone beresolusi tinggi (2.7K / 4K / 5.1K) sering kali m
   - Video *proxy* resolusi rendah (`.LRF`, `.LRV`) — dipakai untuk pemutaran lokal instan dan opsional untuk ikut di-upload.
   - *Thumbnail sidecar* (`AUXF` / `.THM`), foto standar (`.JPG`), hingga foto mentah RAW (`.DNG`).
 
-### 4. Multi-Vault Google Drive (Login 1-Klik & OAuth Kustom)
-- **Mode Login 1-Klik (Direkomendasikan)**: Menggunakan engine resmi Rclone yang sudah terverifikasi — langsung login lewat browser tanpa perlu membuat proyek Google Cloud Console, tanpa file `credentials.json`, bebas batas kedaluwarsa token 7 hari, dan seluruh token tersimpan terenkripsi **Windows DPAPI** (`rclone_vault.dpapi`).
-- **Mode OAuth Kustom (`credentials.json`)**: Mendukung kredensial Google Cloud pribadi dengan enkripsi penuh **Windows DPAPI** untuk `credentials.json` maupun token akses/refresh per akun.
+### 4. Multi-Vault Google Drive (OAuth `credentials.json` & Alternatif 1-Klik)
+- **Mode `credentials.json` / OAuth Pribadi *(Rekomendasi Utama)***: Menggunakan kuota API pribadi dari proyek Google Cloud Anda sendiri sehingga koneksi jauh lebih stabil, cepat, dan bebas gangguan antrean publik. Dilengkapi **Panduan Setup 5 Langkah ramah pemula** di dalam aplikasi beserta **tombol redirect langsung** ke tiap halaman Google Cloud Console (Buat Project → Aktifkan Drive API → Google Auth Platform & Test Users → OAuth Clients Desktop app → Impor JSON & Login), dengan enkripsi lokal penuh **Windows DPAPI** untuk `credentials.json` maupun token per akun.
+- **Mode Alternatif 1-Klik (Rclone)**: Opsi cadangan cepat tanpa `credentials.json` dengan penyimpanan token terenkripsi **Windows DPAPI** (`rclone_vault.dpapi`). Karena memakai kuota proyek publik bersama, mode ini lebih rentan mengalami gangguan/antrean padat; akun Rclone yang sudah terhubung dapat ditingkatkan (*upgrade in-place*) ke `credentials.json` kapan saja tanpa kehilangan indeks.
 - **Pemantauan Kuota Cerdas**: Menampilkan sisa ruang akurat untuk akun Gmail personal maupun pemakaian aktual untuk akun organisasi / Google Workspace, serta memudahkan pergantian **Target Upload Aktif** kapan saja.
 
 ### 5. Mesin Sinkronisasi Tangguh & Quick Offload (Cabut SD Cepat)
@@ -92,7 +92,7 @@ Mengelola rekaman video drone beresolusi tinggi (2.7K / 4K / 5.1K) sering kali m
 
 ## Alur Penggunaan Singkat
 
-1. **Hubungkan Google Drive** — Buka menu **Akun Google Drive**, lalu klik **Hubungkan Google Drive (1-Klik)** untuk menautkan satu atau beberapa akun penyimpanan cloud.
+1. **Hubungkan Google Drive** — Buka menu **Akun Google Drive**, lalu klik **Hubungkan via credentials.json** dan ikuti panduan 5 langkah interaktif (lengkap dengan tombol buka langsung ke Google Cloud Console) untuk menautkan satu atau beberapa akun penyimpanan cloud secara stabil.
 2. **Colokkan Kartu Memori Drone** — Masukkan MicroSD drone ke PC; SkyVault otomatis mendeteksinya lewat *Device Watcher* dan menampilkan *Smart SD Banner* di bagian atas **Linimasa**.
 3. **Mulai Sinkronisasi atau Quick Offload** — Isi label sesi/lokasi bila diinginkan (mis. *Pantai Melasti*), lalu klik **Sync Klip Baru** untuk upload langsung atau **Quick Offload ke PC** bila kartu memori ingin segera dicabut.
 4. **Telusuri & Putar Rekaman** — Klik klip mana pun di linimasa untuk memutar video (lokal maupun *streaming* cloud) lengkap dengan **HUD Telemetri** dan rincian kecocokan MD5.

@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Drive.v3;
 using Google.Apis.Services;
@@ -9,8 +11,24 @@ using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
 
-public sealed class GoogleAuthService
+public static class GoogleOAuthGuideUrls
 {
+    public const string CreateProjectUrl = "https://console.cloud.google.com/projectcreate";
+    public const string EnableDriveApiUrl = "https://console.cloud.google.com/apis/library/drive.googleapis.com";
+    public const string AuthOverviewUrl = "https://console.cloud.google.com/auth/overview";
+    public const string AuthAudienceUrl = "https://console.cloud.google.com/auth/audience";
+    public const string AuthClientsUrl = "https://console.cloud.google.com/auth/clients";
+}
+
+public sealed record OAuthErrorDiagnosis(
+    string FriendlyMessage,
+    string? RecoveryUrl,
+    string? RecoveryActionLabel);
+
+public sealed partial class GoogleAuthService
+{
+    [GeneratedRegex(@"https://console\.(?:developers|cloud)\.google\.com/[^\s\]\""\'\)]+", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+    private static partial Regex GoogleConsoleUrlRegex();
     private static readonly string[] Scopes = [DriveService.Scope.Drive];
     private readonly SkyVaultDatabase _database;
     private readonly string _appDataRoot;
@@ -50,18 +68,119 @@ public sealed class GoogleAuthService
 
     public Task SaveCredentialsJsonContentAsync(string rawJson)
     {
-        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(rawJson));
-        var secrets = GoogleClientSecrets.FromStream(ms).Secrets;
+        ValidateCredentialsJson(rawJson);
+        DpapiTokenProtector.WriteProtectedStringAtomic(_encryptedCredentialsPath, rawJson);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Validates a Google Cloud OAuth Desktop credentials JSON string and returns beginner-friendly
+    /// localized errors when a user accidentally uploads a Service Account key, Web client JSON, or malformed file.
+    /// </summary>
+    public static ClientSecrets ValidateCredentialsJson(string rawJson, LocalizationService? locOverride = null)
+    {
+        var loc = locOverride ?? LocalizationService.Instance;
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            throw new InvalidOperationException(loc["OAuthDlgInvalidJsonFormat"]);
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException(loc["OAuthDlgInvalidJsonFormat"]);
+            }
+
+            if (doc.RootElement.TryGetProperty("type", out var typeProp) &&
+                string.Equals(typeProp.GetString(), "service_account", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(loc["OAuthDlgServiceAccountNotSupported"]);
+            }
+
+            bool hasInstalled = doc.RootElement.TryGetProperty("installed", out _);
+            bool hasWeb = doc.RootElement.TryGetProperty("web", out _);
+            if (hasWeb && !hasInstalled)
+            {
+                throw new InvalidOperationException(loc["OAuthDlgWebClientNotSupported"]);
+            }
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException(loc["OAuthDlgInvalidJsonFormat"]);
+        }
+
+        ClientSecrets? secrets;
+        try
+        {
+            using var ms = new MemoryStream(Encoding.UTF8.GetBytes(rawJson));
+            secrets = GoogleClientSecrets.FromStream(ms).Secrets;
+        }
+        catch (Exception)
+        {
+            throw new InvalidOperationException(loc["OAuthDlgInvalidJsonFormat"]);
+        }
+
         if (string.IsNullOrWhiteSpace(secrets?.ClientId) || string.IsNullOrWhiteSpace(secrets.ClientSecret))
         {
             throw new InvalidOperationException(
-                LocalizationService.Instance.IsIndonesian
+                loc.IsIndonesian
                     ? "Format credentials.json tidak valid: ClientId atau ClientSecret kosong."
                     : "Invalid credentials.json format: ClientId or ClientSecret is empty.");
         }
 
-        DpapiTokenProtector.WriteProtectedStringAtomic(_encryptedCredentialsPath, rawJson);
-        return Task.CompletedTask;
+        return secrets;
+    }
+
+    /// <summary>
+    /// Translates common Google OAuth / Drive API failure messages into plain-language guidance
+    /// paired with a direct Google Cloud Console link so beginners can fix the exact missing step.
+    /// </summary>
+    public static OAuthErrorDiagnosis DiagnoseAuthError(string? rawErrorMessage, LocalizationService? locOverride = null)
+    {
+        var loc = locOverride ?? LocalizationService.Instance;
+        string msg = rawErrorMessage ?? string.Empty;
+
+        var urlMatch = GoogleConsoleUrlRegex().Match(msg);
+        string? extractedUrl = urlMatch.Success && Uri.TryCreate(urlMatch.Value, UriKind.Absolute, out _)
+            ? urlMatch.Value
+            : null;
+
+        if (msg.Contains("SERVICE_DISABLED", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("accessNotConfigured", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("Drive API has not been used", StringComparison.OrdinalIgnoreCase) ||
+            (extractedUrl is not null && extractedUrl.Contains("api", StringComparison.OrdinalIgnoreCase)))
+        {
+            return new OAuthErrorDiagnosis(
+                loc["OAuthDlgErrApiDisabledHint"],
+                extractedUrl ?? GoogleOAuthGuideUrls.EnableDriveApiUrl,
+                loc["OAuthDlgEnableApiLink"]);
+        }
+
+        if (msg.Contains("redirect_uri_mismatch", StringComparison.OrdinalIgnoreCase))
+        {
+            return new OAuthErrorDiagnosis(
+                loc["OAuthDlgErrRedirectHint"],
+                GoogleOAuthGuideUrls.AuthClientsUrl,
+                loc["OAuthDlgFixClientTypeLink"]);
+        }
+
+        if (msg.Contains("access_denied", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("test user", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("verification process", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("org_internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return new OAuthErrorDiagnosis(
+                loc["OAuthDlgErrTestUserHint"],
+                GoogleOAuthGuideUrls.AuthAudienceUrl,
+                loc["OAuthDlgFixTestUserLink"]);
+        }
+
+        return new OAuthErrorDiagnosis(
+            loc.Format("OAuthDlgLoginFailedFormat", msg),
+            extractedUrl,
+            extractedUrl is not null ? loc["OAuthDlgEnableApiLink"] : null);
     }
 
     public ClientSecrets LoadClientSecrets()

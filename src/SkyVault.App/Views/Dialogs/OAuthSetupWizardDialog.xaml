@@ -4,59 +4,628 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ic="using:SkyVault.App.Controls"
     DefaultButton="Primary"
-    PrimaryButtonClick="OnPrimaryButtonClick">
+    PrimaryButtonClick="OnPrimaryButtonClick"
+    Closing="OnDialogClosing">
 
-    <StackPanel Spacing="14" Width="500">
-        <Border Padding="12,10" CornerRadius="8" Background="{ThemeResource VaultBannerBrush}" BorderBrush="{ThemeResource VaultBannerBorderBrush}" BorderThickness="1">
-            <TextBlock x:Name="TipBannerText" FontSize="12" TextWrapping="Wrap" />
-        </Border>
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">740</x:Double>
+    </ContentDialog.Resources>
 
-        <StackPanel Spacing="6">
-            <TextBlock x:Name="ReqHeaderText" FontWeight="SemiBold" FontSize="13" />
-            <TextBlock x:Name="Step1Text" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
-            <TextBlock x:Name="Step2Text" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
-            <TextBlock x:Name="Step3Text" FontSize="12" Foreground="{ThemeResource VaultSecondaryTextBrush}" TextWrapping="Wrap" />
-        </StackPanel>
+    <StackPanel Width="640" Spacing="10">
+        <ScrollViewer x:Name="WizardScrollViewer"
+                      MaxHeight="520"
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="0,0,8,0">
+            <StackPanel Spacing="12">
 
-        <Border Padding="18"
-                CornerRadius="10"
-                AllowDrop="True"
-                DragOver="OnDropZoneDragOver"
-                Drop="OnDropZoneDrop"
-                Background="{ThemeResource VaultElevatedCardBrush}"
-                BorderBrush="{ThemeResource VaultBannerBorderBrush}"
-                BorderThickness="1">
-            <StackPanel HorizontalAlignment="Center" Spacing="10">
-                <ic:VaultIcon Symbol="DocumentArrowUp" FontSize="26" Foreground="{ThemeResource VaultAccentBrush}" />
-                <TextBlock x:Name="StatusFileText"
-                           FontSize="13"
-                           FontWeight="SemiBold"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center" />
-                <Button HorizontalAlignment="Center" Click="OnBrowseJsonClicked">
-                    <StackPanel Orientation="Horizontal" Spacing="7">
-                        <ic:VaultIcon Symbol="Folder" FontSize="14" />
-                        <TextBlock x:Name="BrowseBtnText" />
+                <!-- Banner A: First-time setup reassurance + live step progress -->
+                <Border x:Name="FirstTimeBanner"
+                        Padding="14,11"
+                        CornerRadius="10"
+                        Background="{ThemeResource VaultBannerBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <ic:VaultIcon Grid.Column="0"
+                                      Symbol="ShieldCheckmark"
+                                      FontSize="18"
+                                      Foreground="{ThemeResource VaultAccentBrush}"
+                                      VerticalAlignment="Top"
+                                      Margin="0,2,0,0" />
+
+                        <TextBlock x:Name="TipBannerText"
+                                   Grid.Column="1"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
+
+                        <Border Grid.Column="2"
+                                Padding="10,4"
+                                CornerRadius="12"
+                                VerticalAlignment="Center"
+                                Background="#2838BDF8"
+                                BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                                BorderThickness="1">
+                            <TextBlock x:Name="StepProgressBadgeText"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="{ThemeResource VaultAccentBrush}" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Banner B: Returning user (credentials.json already saved) -->
+                <Border x:Name="AlreadyConfiguredBanner"
+                        Padding="14,12"
+                        CornerRadius="10"
+                        Background="#2210B981"
+                        BorderBrush="{ThemeResource VaultEmeraldBrush}"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <ic:VaultIcon Grid.Column="0"
+                                      Symbol="CloudCheckmark"
+                                      FontSize="20"
+                                      Foreground="{ThemeResource VaultEmeraldBrush}"
+                                      VerticalAlignment="Top"
+                                      Margin="0,2,0,0" />
+
+                        <StackPanel Grid.Column="1" Spacing="3">
+                            <TextBlock x:Name="AlreadyReadyTitleText"
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="{ThemeResource VaultEmeraldBrush}"
+                                       TextWrapping="Wrap" />
+                            <TextBlock x:Name="AlreadyReadyDescText"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Click="OnOpenStep3AudienceClicked"
+                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                Padding="10,6">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ic:VaultIcon Symbol="Open" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                <TextBlock x:Name="OpenTestUsersQuickBtnText" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Steps 1-4 Collapsible Beginner-Friendly Google Cloud Walkthrough -->
+                <Expander x:Name="SetupStepsExpander"
+                          IsExpanded="True"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch"
+                          CornerRadius="10"
+                          Padding="12">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ic:VaultIcon Symbol="BookOpen" FontSize="15" Foreground="{ThemeResource VaultAccentBrush}" />
+                            <TextBlock x:Name="GuideExpanderHeaderText"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Expander.Header>
+
+                    <StackPanel Spacing="10">
+                        <TextBlock x:Name="ReqHeaderText"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                   TextWrapping="Wrap" />
+
+                        <!-- STEP 1: Create Google Cloud Project -->
+                        <Border Padding="12,10"
+                                CornerRadius="9"
+                                Background="{ThemeResource VaultElevatedCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button Grid.Column="0"
+                                        Tag="1"
+                                        Click="OnToggleStepBadgeClicked"
+                                        Padding="0"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        VerticalAlignment="Top"
+                                        Margin="0,1,0,0">
+                                    <Grid Width="28" Height="28">
+                                        <Border x:Name="Step1PendingBadge"
+                                                CornerRadius="14"
+                                                Background="#2838BDF8"
+                                                BorderBrush="{ThemeResource VaultAccentBrush}"
+                                                BorderThickness="1">
+                                            <TextBlock Text="1"
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource VaultAccentBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border x:Name="Step1DoneBadge"
+                                                CornerRadius="14"
+                                                Background="{ThemeResource VaultEmeraldBrush}"
+                                                Visibility="Collapsed">
+                                            <ic:VaultIcon Symbol="CloudCheckmark"
+                                                          FontSize="13"
+                                                          Foreground="White"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock x:Name="Step1TitleText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step1DescText"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button Grid.Column="2"
+                                        Click="OnOpenStep1ProjectClicked"
+                                        Style="{StaticResource VaultSubtleButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        Padding="11,7">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ic:VaultIcon Symbol="Open" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                        <TextBlock x:Name="Step1BtnText" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- STEP 2: Enable Google Drive API -->
+                        <Border Padding="12,10"
+                                CornerRadius="9"
+                                Background="{ThemeResource VaultElevatedCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button Grid.Column="0"
+                                        Tag="2"
+                                        Click="OnToggleStepBadgeClicked"
+                                        Padding="0"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        VerticalAlignment="Top"
+                                        Margin="0,1,0,0">
+                                    <Grid Width="28" Height="28">
+                                        <Border x:Name="Step2PendingBadge"
+                                                CornerRadius="14"
+                                                Background="#2838BDF8"
+                                                BorderBrush="{ThemeResource VaultAccentBrush}"
+                                                BorderThickness="1">
+                                            <TextBlock Text="2"
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource VaultAccentBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border x:Name="Step2DoneBadge"
+                                                CornerRadius="14"
+                                                Background="{ThemeResource VaultEmeraldBrush}"
+                                                Visibility="Collapsed">
+                                            <ic:VaultIcon Symbol="CloudCheckmark"
+                                                          FontSize="13"
+                                                          Foreground="White"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock x:Name="Step2TitleText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step2DescText"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button Grid.Column="2"
+                                        Click="OnOpenStep2DriveApiClicked"
+                                        Style="{StaticResource VaultSubtleButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        Padding="11,7">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ic:VaultIcon Symbol="Open" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                        <TextBlock x:Name="Step2BtnText" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- STEP 3: Google Auth Platform Overview + Test Users (Audience) -->
+                        <Border Padding="12,10"
+                                CornerRadius="9"
+                                Background="{ThemeResource VaultElevatedCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button Grid.Column="0"
+                                        Tag="3"
+                                        Click="OnToggleStepBadgeClicked"
+                                        Padding="0"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        VerticalAlignment="Top"
+                                        Margin="0,1,0,0">
+                                    <Grid Width="28" Height="28">
+                                        <Border x:Name="Step3PendingBadge"
+                                                CornerRadius="14"
+                                                Background="#2838BDF8"
+                                                BorderBrush="{ThemeResource VaultAccentBrush}"
+                                                BorderThickness="1">
+                                            <TextBlock Text="3"
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource VaultAccentBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border x:Name="Step3DoneBadge"
+                                                CornerRadius="14"
+                                                Background="{ThemeResource VaultEmeraldBrush}"
+                                                Visibility="Collapsed">
+                                            <ic:VaultIcon Symbol="CloudCheckmark"
+                                                          FontSize="13"
+                                                          Foreground="White"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <StackPanel Grid.Column="1" Spacing="8">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock x:Name="Step3TitleText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="Step3DescText"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Click="OnOpenStep3OverviewClicked"
+                                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                                Padding="11,6">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <ic:VaultIcon Symbol="Open" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                                <TextBlock x:Name="Step3OverviewBtnText" FontSize="12" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button Click="OnOpenStep3AudienceClicked"
+                                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                                Padding="11,6">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <ic:VaultIcon Symbol="PersonAdd" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                                <TextBlock x:Name="Step3AudienceBtnText" FontSize="12" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- STEP 4: Create Desktop OAuth Client & Download JSON -->
+                        <Border Padding="12,10"
+                                CornerRadius="9"
+                                Background="{ThemeResource VaultElevatedCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button Grid.Column="0"
+                                        Tag="4"
+                                        Click="OnToggleStepBadgeClicked"
+                                        Padding="0"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        VerticalAlignment="Top"
+                                        Margin="0,1,0,0">
+                                    <Grid Width="28" Height="28">
+                                        <Border x:Name="Step4PendingBadge"
+                                                CornerRadius="14"
+                                                Background="#2838BDF8"
+                                                BorderBrush="{ThemeResource VaultAccentBrush}"
+                                                BorderThickness="1">
+                                            <TextBlock Text="4"
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource VaultAccentBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border x:Name="Step4DoneBadge"
+                                                CornerRadius="14"
+                                                Background="{ThemeResource VaultEmeraldBrush}"
+                                                Visibility="Collapsed">
+                                            <ic:VaultIcon Symbol="CloudCheckmark"
+                                                          FontSize="13"
+                                                          Foreground="White"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock x:Name="Step4TitleText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step4DescText"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button Grid.Column="2"
+                                        Click="OnOpenStep4ClientsClicked"
+                                        Style="{StaticResource VaultSubtleButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        Padding="11,7">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ic:VaultIcon Symbol="Open" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                        <TextBlock x:Name="Step4BtnText" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
                     </StackPanel>
-                </Button>
+                </Expander>
+
+                <!-- STEP 5: Import JSON File & Sign In -->
+                <Border Padding="14,12"
+                        CornerRadius="10"
+                        AllowDrop="True"
+                        DragOver="OnDropZoneDragOver"
+                        Drop="OnDropZoneDrop"
+                        Background="{ThemeResource VaultElevatedCardBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Grid Width="28" Height="28">
+                                <Border x:Name="Step5PendingBadge"
+                                        CornerRadius="14"
+                                        Background="#2838BDF8"
+                                        BorderBrush="{ThemeResource VaultAccentBrush}"
+                                        BorderThickness="1">
+                                    <TextBlock Text="5"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               Foreground="{ThemeResource VaultAccentBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <Border x:Name="Step5DoneBadge"
+                                        CornerRadius="14"
+                                        Background="{ThemeResource VaultEmeraldBrush}"
+                                        Visibility="Collapsed">
+                                    <ic:VaultIcon Symbol="CloudCheckmark"
+                                                  FontSize="13"
+                                                  Foreground="White"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock x:Name="Step5TitleText"
+                                       FontSize="13.5"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <Border Padding="14,12"
+                                CornerRadius="8"
+                                Background="{ThemeResource VaultHudSubCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <ic:VaultIcon x:Name="DropZoneUploadIcon"
+                                              Grid.Column="0"
+                                              Symbol="DocumentArrowUp"
+                                              FontSize="22"
+                                              Foreground="{ThemeResource VaultAccentBrush}"
+                                              VerticalAlignment="Center" />
+
+                                <ic:VaultIcon x:Name="DropZoneReadyIcon"
+                                              Grid.Column="0"
+                                              Symbol="CloudCheckmark"
+                                              FontSize="22"
+                                              Foreground="{ThemeResource VaultEmeraldBrush}"
+                                              VerticalAlignment="Center"
+                                              Visibility="Collapsed" />
+
+                                <TextBlock x:Name="StatusFileText"
+                                           Grid.Column="1"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center" />
+
+                                <Button Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        Click="OnBrowseJsonClicked"
+                                        Style="{StaticResource VaultSubtleButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <ic:VaultIcon Symbol="Folder" FontSize="14" />
+                                        <TextBlock x:Name="BrowseBtnText" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- Reassurance tip for Google's unverified personal app warning -->
+                        <Border Padding="11,9"
+                                CornerRadius="8"
+                                Background="{ThemeResource VaultHudSubCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ic:VaultIcon Grid.Column="0"
+                                              Symbol="Info"
+                                              FontSize="14"
+                                              Foreground="{ThemeResource VaultAccentBrush}"
+                                              VerticalAlignment="Top"
+                                              Margin="0,2,0,0" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock x:Name="BrowserNoteTitleText"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock x:Name="BrowserNoteBodyText"
+                                               FontSize="11.5"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Live Browser Login Progress Strip -->
+                <Border x:Name="ConnectingStrip"
+                        Padding="12,10"
+                        CornerRadius="9"
+                        Background="{ThemeResource VaultBannerBrush}"
+                        BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <ProgressRing Grid.Column="0" IsActive="True" Width="18" Height="18" VerticalAlignment="Center" />
+
+                        <TextBlock x:Name="ConnectingStatusText"
+                                   Grid.Column="1"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
+
+                        <Button Grid.Column="2"
+                                Click="OnCancelLoginClicked"
+                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                Padding="10,5">
+                            <TextBlock x:Name="CancelLoginBtnText" FontSize="12" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Smart Contextual Error & Direct Fix Redirect Card -->
+                <Border x:Name="ErrorCard"
+                        Padding="12,10"
+                        CornerRadius="9"
+                        Background="#1FEF4444"
+                        BorderBrush="{ThemeResource VaultDangerBrush}"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ic:VaultIcon Grid.Column="0"
+                                          Symbol="Warning"
+                                          FontSize="15"
+                                          Foreground="{ThemeResource VaultDangerBrush}"
+                                          VerticalAlignment="Top"
+                                          Margin="0,2,0,0" />
+                            <TextBlock x:Name="ErrorText"
+                                       Grid.Column="1"
+                                       Foreground="{ThemeResource VaultDangerBrush}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap" />
+                        </Grid>
+
+                        <Button x:Name="RecoveryActionBtn"
+                                Visibility="Collapsed"
+                                Click="OnRecoveryActionClicked"
+                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                Padding="11,6">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <ic:VaultIcon Symbol="Open" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" />
+                                <TextBlock x:Name="RecoveryActionBtnText" FontSize="12" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- Local DPAPI Security Footer -->
+                <Grid ColumnSpacing="8" Margin="2,0,2,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ic:VaultIcon Grid.Column="0"
+                                  Symbol="ShieldCheckmark"
+                                  FontSize="14"
+                                  Foreground="{ThemeResource VaultEmeraldBrush}"
+                                  VerticalAlignment="Top"
+                                  Margin="0,1,0,0" />
+                    <TextBlock x:Name="DpapiNoticeText"
+                               Grid.Column="1"
+                               FontSize="11.5"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                </Grid>
+
             </StackPanel>
-        </Border>
-
-        <StackPanel Orientation="Horizontal" Spacing="8">
-            <ic:VaultIcon Symbol="ShieldCheckmark" FontSize="14" Foreground="{ThemeResource VaultEmeraldBrush}" />
-            <TextBlock x:Name="DpapiNoticeText"
-                       FontSize="12"
-                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-        </StackPanel>
-
-        <TextBlock x:Name="ErrorText"
-                   Foreground="{ThemeResource VaultDangerBrush}"
-                   FontSize="12"
-                   TextWrapping="Wrap"
-                   Visibility="Collapsed" />
-
-        <HyperlinkButton x:Name="EnableApiLinkBtn"
-                         Visibility="Collapsed"
-                         Padding="0,2" />
+        </ScrollViewer>
     </StackPanel>
 </ContentDialog>
