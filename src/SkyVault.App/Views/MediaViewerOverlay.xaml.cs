@@ -84,11 +84,16 @@ public sealed partial class MediaViewerOverlay : UserControl
         Unloaded += OnOverlayUnloaded;
     }
 
-    public async Task OpenItemAsync(UnifiedFootageItem item, MainViewModel viewModel)
+    public async Task OpenItemAsync(
+        UnifiedFootageItem item,
+        MainViewModel viewModel,
+        IReadOnlyList<UnifiedFootageItem>? customPlaylist = null)
     {
         _isClosing = false;
         _viewModel = viewModel;
-        _playlist = viewModel.GetVisibleFlatItems();
+        _playlist = customPlaylist is { Count: > 0 }
+            ? customPlaylist.ToList()
+            : viewModel.GetVisibleFlatItems();
         _currentIndex = _playlist.FindIndex(x => x.UniqueKey == item.UniqueKey);
         if (_currentIndex < 0)
         {

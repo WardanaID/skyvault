@@ -179,6 +179,7 @@ public sealed partial class MainWindow : Window
             RootNav.SelectedItem = tag switch
             {
                 "timeline" => NavTimelineItem,
+                "flightmap" => NavFlightMapItem,
                 "sources" => NavSourcesItem,
                 "transfers" => NavTransfersItem,
                 "explorer" => NavDriveExplorerItem,
@@ -200,6 +201,7 @@ public sealed partial class MainWindow : Window
         Type targetType = tag switch
         {
             "timeline" => typeof(TimelinePage),
+            "flightmap" => typeof(FlightMapPage),
             "sources" => typeof(SourcesPage),
             "transfers" => typeof(TransfersPage),
             "explorer" => typeof(DriveExplorerPage),
@@ -218,9 +220,12 @@ public sealed partial class MainWindow : Window
         ContentFrame.Navigate(targetType, null, new EntranceNavigationTransitionInfo());
     }
 
-    public async void OpenMediaViewer(UnifiedFootageItem item, UIElement? sourceThumbnailElement)
+    public async void OpenMediaViewer(
+        UnifiedFootageItem item,
+        UIElement? sourceThumbnailElement,
+        IReadOnlyList<UnifiedFootageItem>? customPlaylist = null)
     {
-        await MediaOverlay.OpenItemAsync(item, ViewModel);
+        await MediaOverlay.OpenItemAsync(item, ViewModel, customPlaylist);
     }
 
     private async void OnUpdatePillClicked(object sender, RoutedEventArgs e)

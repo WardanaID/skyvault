@@ -126,6 +126,12 @@
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
 
+                <NavigationViewItem x:Name="NavFlightMapItem" Tag="flightmap" Content="{x:Bind ViewModel.Loc.NavFlightMap, Mode=OneWay}">
+                    <NavigationViewItem.Icon>
+                        <ic:VaultIcon Symbol="FlightMap" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+
                 <NavigationViewItem x:Name="NavSourcesItem" Tag="sources" Content="{x:Bind ViewModel.Loc.NavSources, Mode=OneWay}">
                     <NavigationViewItem.Icon>
                         <ic:VaultIcon Symbol="HardDrive" />
