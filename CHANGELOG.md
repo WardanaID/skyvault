@@ -2,6 +2,26 @@
 
 Catatan lengkap perubahan, fitur baru, dan perbaikan pada setiap rilis SkyVault.
 
+## [v1.2.0] - 2026-12-15
+
+### Peta Penerbangan Interaktif (Flight Map) & Optimasi Peta
+- **Halaman Peta Penerbangan Baru (`FlightMapPage` & `FlightMapEngine`)**: Memetakan seluruh footage drone berkoordinat GPS ke peta satelit maupun jalan dengan pengelompokan (*clustering*) marker otomatis, filter sumber (*Semua*, *Cloud*, *Kartu Memori*), framing kamera otomatis, serta drawer daftar penerbangan di navigasi sidebar.
+- **Animasi Lintasan Terbang & Kartu Pratinjau Cerdas**: Menampilkan animasi jalur `.SRT` lengkap dengan marker drone meluncur dan radar *takeoff* berbasis GPU Compositor, penempatan kartu pratinjau *trajectory-aware* agar tidak menutupi lintasan terbang, tombol pindah posisi sudut serta geser (*drag*) manual, dan akses langsung memutar klip di Media Viewer.
+- **Optimasi Cache & Memori Ubin Peta (`MapTileCacheService` & `TelemetryMiniMapControl`)**: Validasi header gambar raster (`PNG`/`JPEG`/`WebP`/`GIF`) agar ubin laut OpenStreetMap berukuran kecil tetap tampil sempurna, decoding tetap 256×256 piksel, dan pemangkasan ketat tile aktif/off-screen untuk menekan penggunaan CPU, RAM, dan GPU.
+
+### Keamanan, Enkripsi Token, & Migrasi .NET 10 LTS
+- **Migrasi ke .NET 10 LTS**: Memperbarui proyek inti, aplikasi WinUI 3, unit test, serta pipeline CI/Release ke .NET 10 LTS.
+- **Enkripsi Token Google Drive & Rclone via Windows DPAPI (`DpapiTokenProtector`)**: Kredensial OAuth dan token Rclone kini terenkripsi lokal mengikuti akun Windows pengguna dengan migrasi otomatis dari file konfigurasi plaintext lama.
+- **Verifikasi Live Wajib & Proteksi Data Ketat**: Fitur *Kosongkan Ruang Kartu Memori* kini mewajibkan verifikasi langsung ke server Google Drive (*fail-closed*) sebelum menghapus file lokal, file *staging* Quick Offload dilindungi saat upload dibatalkan, serta pembaruan aplikasi menerapkan verifikasi `SHA-256` ketat dengan pemeriksaan header PE.
+- **Rangkaian Uji *Fault-Injection* & Kebijakan Keamanan**: Menambahkan `FaultInjectionTests`, dokumen `SECURITY.md`, dan `LICENSE`.
+
+### Wizard Login OAuth `credentials.json` & Pengalaman Pengguna
+- **Panduan Setup OAuth 5 Langkah (`OAuthSetupWizardDialog`)**: Memprioritaskan jalur `credentials.json` pribadi lengkap dengan panduan interaktif 5 langkah, validasi tipe file JSON (menolak Service Account / Web Client), deteksi kendala Google Cloud umum, serta upgrade akun Rclone ke OAuth langsung di tempat.
+- **Dialog Konfirmasi Keluar saat Transfer Aktif (`CloseTransferWarningDialog`)**: Menampilkan dialog peringatan kustom ketika jendela aplikasi ditutup saat proses upload atau salin sedang berjalan.
+
+### Perbaikan Bug
+- **Perbaikan Crash saat Membersihkan Memori (`FreeUpSpace`)**: Memperbaiki `COMException` (cross-thread UI update) pada `StagingAndCleanupService.ExecuteFreeUpSpaceAsync` dengan me-marshal pembaruan properti `UnifiedFootageItem` ke UI thread WinUI, melewati file lokal yang sedang terkunci per file secara aman, dan menambahkan penanganan error di `FreeUpSpaceDialog`.
+
 ## [v1.1.2] - 2026-12-08
 
 ### Pembaruan Aplikasi, Instans Tunggal, & Riwayat Changelog

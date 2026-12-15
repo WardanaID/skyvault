@@ -41,51 +41,52 @@ public sealed class SingleInstanceAndUpdaterTests
     [Fact]
     public void AppUpdateService_ReadsEmbeddedChangelog_AndMergesWithGitHubReleases()
     {
-        var embedded = AppUpdateService.GetEmbeddedChangelogs(new Version(1, 1, 2));
-        Assert.True(embedded.Count >= 4);
-        Assert.Equal("1.1.2", embedded[0].Version);
+        var embedded = AppUpdateService.GetEmbeddedChangelogs(new Version(1, 2, 0));
+        Assert.True(embedded.Count >= 5);
+        Assert.Equal("1.2.0", embedded[0].Version);
         Assert.True(embedded[0].IsCurrentVersion);
         Assert.False(string.IsNullOrWhiteSpace(embedded[0].BodyMarkdown));
 
         const string ghReleasesJson = """
             [
               {
-                "tag_name": "v1.2.0",
-                "name": "SkyVault v1.2.0",
+                "tag_name": "v1.3.0",
+                "name": "SkyVault v1.3.0",
                 "body": "### Fitur Baru\n- Jendela progres update\n- Single instance guard",
-                "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.2.0",
-                "published_at": "2026-12-09T10:00:00Z",
+                "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.3.0",
+                "published_at": "2026-12-20T10:00:00Z",
                 "draft": false
               },
               {
-                "tag_name": "v1.2.1-draft",
+                "tag_name": "v1.3.1-draft",
                 "name": "Draft",
                 "body": "Should be ignored",
                 "draft": true
               },
               {
-                "tag_name": "v1.1.2",
-                "name": "SkyVault v1.1.2",
+                "tag_name": "v1.2.0",
+                "name": "SkyVault v1.2.0",
                 "body": "",
-                "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.1.2",
-                "published_at": "2026-12-08T10:00:00Z",
+                "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.2.0",
+                "published_at": "2026-12-15T10:00:00Z",
                 "draft": false
               }
             ]
             """;
 
-        var remote = AppUpdateService.ParseGitHubReleasesJson(ghReleasesJson, new Version(1, 1, 2));
+        var remote = AppUpdateService.ParseGitHubReleasesJson(ghReleasesJson, new Version(1, 2, 0));
         Assert.Equal(2, remote.Count);
-        Assert.Equal("1.2.0", remote[0].Version);
+        Assert.Equal("1.3.0", remote[0].Version);
 
-        var merged = AppUpdateService.MergeChangelogs(remote, embedded, new Version(1, 1, 2));
-        Assert.True(merged.Count >= 5);
-        Assert.Equal("1.2.0", merged[0].Version);
-        Assert.Equal("1.1.2", merged[1].Version);
-        // Empty body from remote v1.1.2 should fall back to non-empty embedded body
+        var merged = AppUpdateService.MergeChangelogs(remote, embedded, new Version(1, 2, 0));
+        Assert.True(merged.Count >= 6);
+        Assert.Equal("1.3.0", merged[0].Version);
+        Assert.Equal("1.2.0", merged[1].Version);
+        // Empty body from remote v1.2.0 should fall back to non-empty embedded body
         Assert.False(string.IsNullOrWhiteSpace(merged[1].BodyMarkdown));
 
         string fullMarkdown = AppUpdateService.BuildFullChangelogMarkdown(merged);
+        Assert.Contains("SkyVault v1.3.0", fullMarkdown);
         Assert.Contains("SkyVault v1.2.0", fullMarkdown);
         Assert.Contains("SkyVault v1.1.2", fullMarkdown);
         Assert.Contains("SkyVault v1.1.0", fullMarkdown);
