@@ -1,9 +1,12 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Numerics;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -24,7 +27,9 @@ public sealed partial class FlightMapPage : Page
     public MainViewModel ViewModel => App.ViewModel;
 
     private const double DragThresholdPixels = 4.5;
-    private const int MaxSimultaneousClusterPaths = 5;
+    private const int MaxSimultaneousClusterPaths = 4;
+    private const int MaxActiveTileVisuals = 56;
+    private const long PolylineDrawThrottleMs = 32;
 
     private static readonly Color EmeraldColor = Color.FromArgb(255, 16, 185, 129);
     private static readonly Color CyanColor = Color.FromArgb(255, 56, 189, 248);
@@ -32,14 +37,42 @@ public sealed partial class FlightMapPage : Page
     private static readonly Color MixedVioletColor = Color.FromArgb(255, 129, 140, 248);
     private static readonly Color DarkInkColor = Color.FromArgb(238, 9, 13, 22);
 
-    private static readonly Color[] SecondaryPathPalette =
+    // Pre-allocated reusable brushes to prevent per-hover/per-frame WinRT brush allocations
+    private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
+    private static readonly SolidColorBrush WhiteBrush = new(Colors.White);
+    private static readonly SolidColorBrush DarkInkBrush = new(DarkInkColor);
+    private static readonly SolidColorBrush SecondaryCasingBrush = new(Color.FromArgb(125, 5, 10, 20));
+    private static readonly SolidColorBrush SpotlightRowBgBrush = new(Color.FromArgb(46, 56, 189, 248));
+    private static readonly SolidColorBrush SpotlightRowBorderBrush = new(Color.FromArgb(170, 56, 189, 248));
+    private static readonly SolidColorBrush RowLightBgBrush = new(Color.FromArgb(220, 241, 245, 249));
+    private static readonly SolidColorBrush RowDarkBgBrush = new(Color.FromArgb(72, 30, 41, 59));
+    private static readonly SolidColorBrush ThumbBackdropBrush = new(Color.FromArgb(140, 8, 12, 22));
+    private static readonly SolidColorBrush DurationPillBgBrush = new(Color.FromArgb(200, 9, 13, 22));
+    private static readonly SolidColorBrush CyanTextBrush = new(CyanColor);
+
+    private static readonly Dictionary<FlightNodeSourceCategory, (SolidColorBrush Core, SolidColorBrush IdleHaloFill, SolidColorBrush IdleHaloStroke, SolidColorBrush ActiveHaloFill)> MarkerBrushPalette = new()
+    {
+        [FlightNodeSourceCategory.SyncedBoth] = CreateMarkerBrushes(EmeraldColor),
+        [FlightNodeSourceCategory.CloudOnly] = CreateMarkerBrushes(CyanColor),
+        [FlightNodeSourceCategory.MemoryCardOnly] = CreateMarkerBrushes(AmberColor),
+        [FlightNodeSourceCategory.Mixed] = CreateMarkerBrushes(MixedVioletColor)
+    };
+
+    private static readonly SolidColorBrush[] SecondaryPathBrushes =
     [
-        Color.FromArgb(180, 16, 185, 129),
-        Color.FromArgb(175, 167, 139, 250),
-        Color.FromArgb(175, 245, 158, 11),
-        Color.FromArgb(170, 56, 189, 248),
-        Color.FromArgb(170, 244, 114, 182)
+        new(Color.FromArgb(180, 16, 185, 129)),
+        new(Color.FromArgb(175, 167, 139, 250)),
+        new(Color.FromArgb(175, 245, 158, 11)),
+        new(Color.FromArgb(170, 56, 189, 248))
     ];
+
+    private static (SolidColorBrush, SolidColorBrush, SolidColorBrush, SolidColorBrush) CreateMarkerBrushes(Color c) =>
+    (
+        new SolidColorBrush(c),
+        new SolidColorBrush(Color.FromArgb(46, c.R, c.G, c.B)),
+        new SolidColorBrush(Color.FromArgb(145, c.R, c.G, c.B)),
+        new SolidColorBrush(Color.FromArgb(92, c.R, c.G, c.B))
+    );
 
     private sealed class ActiveTileVisual
     {
@@ -48,9 +81,10 @@ public sealed partial class FlightMapPage : Page
         public required int Z { get; init; }
         public required int X { get; init; }
         public required int Y { get; init; }
-        public required Image ImageElement { get; init; }
+        public Image? ImageElement { get; set; }
         public bool IsLoaded { get; set; }
         public bool IsFailed { get; set; }
+        public long FailedAtTick { get; set; }
     }
 
     private sealed class MarkerVisualEntry
@@ -58,7 +92,6 @@ public sealed partial class FlightMapPage : Page
         public required FlightMapNode Node { get; set; }
         public required Grid RootElement { get; init; }
         public required Ellipse HaloEllipse { get; init; }
-        public required Border CoreBadge { get; init; }
         public double HalfSize { get; init; }
     }
 
@@ -70,17 +103,21 @@ public sealed partial class FlightMapPage : Page
         public required Polyline ActiveLine { get; init; }
         public required long StartTick { get; init; }
         public required double DurationMs { get; init; }
+        public long LastDrawTick { get; set; }
         public bool IsComplete { get; set; }
+        public bool HasRenderedFinalFrame { get; set; }
     }
 
     private readonly bool _isPageConstructed;
     private readonly Dictionary<string, ActiveTileVisual> _tileVisuals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MarkerVisualEntry> _markerVisuals = new(StringComparer.Ordinal);
     private readonly List<SecondaryAnimatedPath> _secondaryPaths = [];
+    private readonly List<Image> _clusterRowImages = [];
     private readonly DispatcherTimer _hoverLeaveTimer;
 
     private CancellationTokenSource? _tileSessionCts;
     private CancellationTokenSource? _trajectoryLoadCts;
+    private bool _tileRefreshQueued;
 
     private TelemetryMapStyle _mapStyle = TelemetryMapStyle.Satellite;
     private FlightMapSourceFilter _sourceFilter = FlightMapSourceFilter.All;
@@ -107,7 +144,7 @@ public sealed partial class FlightMapPage : Page
     private double _camTargetNy;
     private double _camTargetZoom;
 
-    // Pointer pan state
+    // Map pointer pan state
     private bool _isPointerPressed;
     private bool _wasDragged;
     private uint _activePointerId;
@@ -119,26 +156,47 @@ public sealed partial class FlightMapPage : Page
     private FlightMapNode? _activeNode;
     private UnifiedFootageItem? _spotlightItem;
     private bool _isPreviewPinned;
+    private bool _pendingPinnedAutoFrame;
     private bool _isPointerInsideCard;
     private string? _hoveredMarkerKey;
+    private string? _highlightedActiveKey;
+    private string? _highlightedHoverKey;
     private readonly List<(UnifiedFootageItem Item, PropertyChangedEventHandler Handler)> _activePreviewPropSubs = [];
     private readonly Dictionary<string, Border> _clusterRowBorders = new(StringComparer.Ordinal);
 
-    // Trajectory animation state
+    // Floating preview card smart positioning, smooth glide & manual drag state
+    private bool _isCardManuallyPositioned;
+    private int _manualDockIndex = -1;
+    private bool _isCardGliding;
+    private long _cardGlideStartTick;
+    private double _cardGlideFromLeft;
+    private double _cardGlideFromTop;
+    private double _cardGlideToLeft;
+    private double _cardGlideToTop;
+    private bool _isDraggingCard;
+    private bool _cardDragMoved;
+    private uint _cardDragPointerId;
+    private Point _cardDragDownViewportPt;
+    private double _cardDragStartLeft;
+    private double _cardDragStartTop;
+
+    // Trajectory animation state (strictly finite — 0 idle CPU / 0 idle RAM)
     private DroneTrajectorySummary _heroTrajectory = DroneTrajectorySummary.Empty;
     private bool _isHeroAnimating;
+    private bool _heroGhostDirty;
+    private bool _heroActiveDirty;
     private long _heroAnimStartTick;
+    private long _heroLastPolylineDrawTick;
     private double _heroAnimDurationMs = 1100.0;
     private double _heroLastProgress;
-    private bool _isPulseActive;
+    private bool _isPulseShown;
     private double _pulseLat;
     private double _pulseLon;
-    private long _pulseStartTick;
     private bool _isTrajectoryFadingOut;
     private long _fadeOutStartTick;
     private bool _isRenderLoopHooked;
 
-    // Drawer hover preview tracking
+    // Flight List drawer state
     private bool _isFlightListOpen;
 
     public FlightMapPage()
@@ -185,8 +243,11 @@ public sealed partial class FlightMapPage : Page
 
         _hoverLeaveTimer.Stop();
         StopRenderLoop();
+        StopGpuTakeoffPulse();
         CancelTrajectoryLoads();
         UnsubscribeActivePreviewProperties();
+        ClearClusterRowVisuals();
+        ClearImageSource(SingleThumbnailImage);
         ResetTileSession();
     }
 
@@ -196,6 +257,15 @@ public sealed partial class FlightMapPage : Page
         if (vw > 4 && vh > 4)
         {
             DrawTacticalGrid(vw, vh);
+        }
+
+        if (_activeNode is { IsCluster: true })
+        {
+            string? spotKey = _spotlightItem?.UniqueKey;
+            foreach (var kv in _clusterRowBorders)
+            {
+                ApplyClusterRowVisualState(kv.Value, string.Equals(kv.Key, spotKey, StringComparison.Ordinal));
+            }
         }
     }
 
@@ -253,7 +323,6 @@ public sealed partial class FlightMapPage : Page
             ViewModel.SearchQuery,
             ViewModel.Loc.LanguageCode);
 
-        // Update source filter counts (respecting current search query so numbers match what clicking reveals)
         var searchMatchingAll = FlightMapEngine.FilterMappedItems(
             master,
             FlightMapSourceFilter.All,
@@ -276,7 +345,7 @@ public sealed partial class FlightMapPage : Page
         {
             RebuildClustersAndMarkers(forceRebuild: true);
             ReconcileActivePreviewAfterCatalogChange();
-            RefreshMapVisuals(updateTiles: true);
+            RefreshMapVisuals(fetchNewTiles: true);
         }
 
         UpdateStatsAndEmptyState();
@@ -303,7 +372,10 @@ public sealed partial class FlightMapPage : Page
 
         UpdateMarkerSelectionHighlights();
         PopulatePreviewCard(_activeNode, _spotlightItem);
-        PositionPreviewCardForNode(_activeNode);
+        if (!_isCardManuallyPositioned)
+        {
+            PositionPreviewCardForNode(_activeNode, animateGlide: false);
+        }
     }
 
     private void FitAllMappedFlights(bool animate)
@@ -327,7 +399,7 @@ public sealed partial class FlightMapPage : Page
 
         if (animate)
         {
-            AnimateCameraTo(target.CenterLatitude, target.CenterLongitude, target.Zoom, durationMs: 380.0);
+            AnimateCameraTo(target.CenterLatitude, target.CenterLongitude, target.Zoom, durationMs: 360.0);
         }
         else
         {
@@ -336,7 +408,7 @@ public sealed partial class FlightMapPage : Page
             _centerLon = target.CenterLongitude;
             _zoom = target.Zoom;
             RebuildClustersAndMarkers(forceRebuild: true);
-            RefreshMapVisuals(updateTiles: true);
+            RefreshMapVisuals(fetchNewTiles: true);
         }
     }
 
@@ -416,7 +488,7 @@ public sealed partial class FlightMapPage : Page
     }
 
     // =========================================================================
-    // Viewport Sizing, Tactical Grid & Slippy Tile Engine
+    // Viewport Sizing, Tactical Grid & Bounded Slippy Tile Engine
     // =========================================================================
 
     private void OnViewportSizeChanged(object sender, SizeChangedEventArgs e)
@@ -437,7 +509,7 @@ public sealed partial class FlightMapPage : Page
         }
 
         RebuildClustersAndMarkers(forceRebuild: false);
-        RefreshMapVisuals(updateTiles: true);
+        RefreshMapVisuals(fetchNewTiles: true);
     }
 
     private void DrawTacticalGrid(double w, double h)
@@ -479,30 +551,35 @@ public sealed partial class FlightMapPage : Page
         }
     }
 
-    private void RefreshMapVisuals(bool updateTiles)
+    private void RefreshMapVisuals(bool fetchNewTiles)
     {
         var (vw, vh) = GetEffectiveViewportSize();
         if (vw <= 4 || vh <= 4) return;
 
         RepositionMarkerVisuals(vw, vh);
-        RenderCurrentTrajectories(vw, vh);
+        MarkAllTrajectoriesDirty();
+        RenderCurrentTrajectories(vw, vh, forceCameraRedraw: true);
 
         if (_activeNode is not null && FlightPreviewCard.Visibility == Visibility.Visible)
         {
-            PositionPreviewCardForNode(_activeNode);
+            if (_isCardManuallyPositioned)
+            {
+                ClampPreviewCardInsideViewport();
+            }
+            else if (!_isCameraAnimating)
+            {
+                PositionPreviewCardForNode(_activeNode, animateGlide: !_isPointerPressed);
+            }
         }
 
         var (barW, barLabel) = TelemetryTrajectoryBuilder.ComputeNiceScaleBar(_centerLat, _zoom, maxBarWidthPx: 72.0);
         ScaleBarLine.Width = barW;
         ScaleBarText.Text = barLabel;
 
-        if (updateTiles)
-        {
-            UpdateSlippyTiles(vw, vh);
-        }
+        UpdateSlippyTiles(vw, vh, fetchMissingTiles: fetchNewTiles);
     }
 
-    private void UpdateSlippyTiles(double vw, double vh)
+    private void UpdateSlippyTiles(double vw, double vh, bool fetchMissingTiles)
     {
         _tileSessionCts ??= new CancellationTokenSource();
         var ct = _tileSessionCts.Token;
@@ -535,6 +612,12 @@ public sealed partial class FlightMapPage : Page
 
                 if (!_tileVisuals.TryGetValue(instanceKey, out var entry))
                 {
+                    allTargetTilesReady = false;
+                    if (!fetchMissingTiles)
+                    {
+                        continue;
+                    }
+
                     var img = new Image
                     {
                         Stretch = Stretch.Fill,
@@ -553,26 +636,43 @@ public sealed partial class FlightMapPage : Page
                     TileCanvas.Children.Add(img);
                     _ = LoadTileVisualAsync(entry, wrappedX, ct);
                 }
-
-                if (!entry.IsLoaded)
+                else if (!entry.IsLoaded)
                 {
                     allTargetTilesReady = false;
                 }
             }
         }
 
+        // Reposition visible tiles and strictly prune off-screen & stale fallback tiles across ALL zoom levels
+        long nowTick = Environment.TickCount64;
         var keysToRemove = new List<string>();
+        var retainedNonTarget = new List<(string Key, double DistSq)>();
+
         foreach (var kv in _tileVisuals)
         {
             var entry = kv.Value;
-            if (entry.Style != _mapStyle || entry.IsFailed)
+            if (entry.Style != _mapStyle)
             {
                 keysToRemove.Add(kv.Key);
                 continue;
             }
 
             bool isTargetZoom = entry.Z == targetZ;
-            if (!isTargetZoom && (allTargetTilesReady || !entry.IsLoaded || Math.Abs(entry.Z - targetZ) > 3))
+
+            // Keep failed target tiles as zero-visual tombstones while on-screen during cooldown to guarantee zero re-fetch loops
+            if (entry.IsFailed)
+            {
+                if (!isTargetZoom || !neededTargetKeys.Contains(kv.Key) || (nowTick - entry.FailedAtTick) >= 20_000)
+                {
+                    keysToRemove.Add(kv.Key);
+                }
+                continue;
+            }
+
+            int zoomDiff = Math.Abs(entry.Z - targetZ);
+
+            // Never keep un-loaded fallback tiles or fallback tiles >1 zoom level away (prevents huge stretched GPU surfaces)
+            if (!isTargetZoom && (allTargetTilesReady || !entry.IsLoaded || zoomDiff > 1))
             {
                 keysToRemove.Add(kv.Key);
                 continue;
@@ -586,30 +686,83 @@ public sealed partial class FlightMapPage : Page
             double px = (vw * 0.5) + ((tileNx0 - cnx) * worldPixels);
             double py = (vh * 0.5) + ((tileNy0 - cny) * worldPixels);
 
-            if (isTargetZoom && !neededTargetKeys.Contains(kv.Key))
+            // Prune ANY off-screen tile (target OR fallback) so Canvas & WIC/D2D surfaces stay strictly bounded
+            double pad = isTargetZoom ? tileSizePx * 0.35 : 8.0;
+            bool isOffscreen = (px + tileSizePx < -pad) || (px > vw + pad) ||
+                               (py + tileSizePx < -pad) || (py > vh + pad);
+
+            if (isOffscreen && (!isTargetZoom || !neededTargetKeys.Contains(kv.Key)))
             {
-                if (px + tileSizePx < -tileSizePx || px > vw + tileSizePx ||
-                    py + tileSizePx < -tileSizePx || py > vh + tileSizePx)
-                {
-                    keysToRemove.Add(kv.Key);
-                    continue;
-                }
+                keysToRemove.Add(kv.Key);
+                continue;
             }
 
-            entry.ImageElement.Width = tileSizePx + 0.8;
-            entry.ImageElement.Height = tileSizePx + 0.8;
-            Canvas.SetLeft(entry.ImageElement, px);
-            Canvas.SetTop(entry.ImageElement, py);
-            Canvas.SetZIndex(entry.ImageElement, isTargetZoom ? 2 : 1);
+            if (entry.ImageElement is { } imgEl)
+            {
+                imgEl.Width = tileSizePx + 0.8;
+                imgEl.Height = tileSizePx + 0.8;
+                Canvas.SetLeft(imgEl, px);
+                Canvas.SetTop(imgEl, py);
+                Canvas.SetZIndex(imgEl, isTargetZoom ? 2 : 1);
+            }
+
+            if (!isTargetZoom)
+            {
+                double cx = px + (tileSizePx * 0.5) - (vw * 0.5);
+                double cy = py + (tileSizePx * 0.5) - (vh * 0.5);
+                retainedNonTarget.Add((kv.Key, (cx * cx) + (cy * cy)));
+            }
         }
 
         foreach (var remKey in keysToRemove)
         {
-            if (_tileVisuals.Remove(remKey, out var removed))
+            RemoveTileVisual(remKey);
+        }
+
+        // Hard cap total active Image controls in TileCanvas to prevent GPU texture growth under any zoom/pan pattern
+        if (_tileVisuals.Count > MaxActiveTileVisuals && retainedNonTarget.Count > 0)
+        {
+            int excess = _tileVisuals.Count - MaxActiveTileVisuals;
+            foreach (var extra in retainedNonTarget.OrderByDescending(x => x.DistSq).Take(excess))
             {
-                TileCanvas.Children.Remove(removed.ImageElement);
+                RemoveTileVisual(extra.Key);
             }
         }
+    }
+
+    private void RemoveTileVisual(string key)
+    {
+        if (_tileVisuals.Remove(key, out var removed))
+        {
+            ReleaseTileImageElement(removed);
+        }
+    }
+
+    private void ReleaseTileImageElement(ActiveTileVisual entry)
+    {
+        if (entry.ImageElement is { } img)
+        {
+            img.Source = null;
+            TileCanvas.Children.Remove(img);
+            entry.ImageElement = null;
+        }
+    }
+
+    private void QueueTileCleanupRefresh()
+    {
+        if (_tileRefreshQueued) return;
+        _tileRefreshQueued = true;
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _tileRefreshQueued = false;
+            var (vw, vh) = GetEffectiveViewportSize();
+            if (vw > 4 && vh > 4)
+            {
+                // Completion/failure callbacks ONLY prune stale fallback tiles; never spawn new fetches!
+                UpdateSlippyTiles(vw, vh, fetchMissingTiles: false);
+            }
+        });
     }
 
     private async Task LoadTileVisualAsync(ActiveTileVisual entry, int wrappedX, CancellationToken ct)
@@ -624,31 +777,41 @@ public sealed partial class FlightMapPage : Page
 
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (ct.IsCancellationRequested || !_tileVisuals.ContainsKey(entry.Key)) return;
+                if (ct.IsCancellationRequested ||
+                    !_tileVisuals.TryGetValue(entry.Key, out var current) ||
+                    !ReferenceEquals(current, entry))
+                {
+                    return;
+                }
 
                 if (bytes is null)
                 {
                     entry.IsFailed = true;
-                    var (w, h) = GetEffectiveViewportSize();
-                    if (w > 4 && h > 4) UpdateSlippyTiles(w, h);
+                    entry.FailedAtTick = Environment.TickCount64;
+                    ReleaseTileImageElement(entry);
                     return;
                 }
 
                 var bmp = await MapTileCacheService.DecodeTileBitmapOnUiAsync(bytes);
-                if (ct.IsCancellationRequested || !_tileVisuals.ContainsKey(entry.Key)) return;
-
-                if (bmp is not null)
+                if (ct.IsCancellationRequested ||
+                    !_tileVisuals.TryGetValue(entry.Key, out current) ||
+                    !ReferenceEquals(current, entry))
                 {
-                    entry.ImageElement.Source = bmp;
+                    return;
+                }
+
+                if (bmp is not null && entry.ImageElement is { } imgEl)
+                {
+                    imgEl.Source = bmp;
                     entry.IsLoaded = true;
+                    QueueTileCleanupRefresh();
                 }
                 else
                 {
                     entry.IsFailed = true;
+                    entry.FailedAtTick = Environment.TickCount64;
+                    ReleaseTileImageElement(entry);
                 }
-
-                var (vw, vh) = GetEffectiveViewportSize();
-                if (vw > 4 && vh > 4) UpdateSlippyTiles(vw, vh);
             });
         }
         catch (OperationCanceledException)
@@ -664,6 +827,16 @@ public sealed partial class FlightMapPage : Page
         var prev = Interlocked.Exchange(ref _tileSessionCts, new CancellationTokenSource());
         prev?.Cancel();
         prev?.Dispose();
+        _tileRefreshQueued = false;
+
+        foreach (var kv in _tileVisuals)
+        {
+            if (kv.Value.ImageElement is { } img)
+            {
+                img.Source = null;
+                kv.Value.ImageElement = null;
+            }
+        }
         _tileVisuals.Clear();
         TileCanvas.Children.Clear();
     }
@@ -677,7 +850,7 @@ public sealed partial class FlightMapPage : Page
         var (vw, vh) = GetEffectiveViewportSize();
         if (vw <= 4 || vh <= 4) return;
 
-        if (!forceRebuild && !double.IsNaN(_lastClusterZoom) && Math.Abs(_zoom - _lastClusterZoom) < 0.22)
+        if (!forceRebuild && !double.IsNaN(_lastClusterZoom) && Math.Abs(_zoom - _lastClusterZoom) < 0.28)
         {
             RepositionMarkerVisuals(vw, vh);
             return;
@@ -695,17 +868,20 @@ public sealed partial class FlightMapPage : Page
 
         var nextKeys = new HashSet<string>(_visibleNodes.Select(n => n.NodeKey), StringComparer.Ordinal);
 
-        // Remove stale marker visuals
+        // Remove stale markers and cleanly unhook event handlers
         var toRemove = _markerVisuals.Keys.Where(k => !nextKeys.Contains(k)).ToList();
         foreach (var k in toRemove)
         {
             if (_markerVisuals.Remove(k, out var removed))
             {
+                removed.RootElement.PointerEntered -= OnMarkerPointerEntered;
+                removed.RootElement.PointerExited -= OnMarkerPointerExited;
+                removed.RootElement.Tapped -= OnMarkerTapped;
+                removed.RootElement.DoubleTapped -= OnMarkerDoubleTapped;
                 MarkerCanvas.Children.Remove(removed.RootElement);
             }
         }
 
-        // Create or update markers
         foreach (var node in _visibleNodes)
         {
             if (_markerVisuals.TryGetValue(node.NodeKey, out var existing))
@@ -721,7 +897,7 @@ public sealed partial class FlightMapPage : Page
             }
         }
 
-        // Update active node reference cleanly if zoom split or merged its cluster
+        // Reconcile active node cleanly if zoom split or merged its cluster
         if (_activeNode is not null && !_markerVisuals.ContainsKey(_activeNode.NodeKey))
         {
             string? targetKey = _spotlightItem?.UniqueKey ?? _activeNode.PrimaryItem.UniqueKey;
@@ -733,19 +909,24 @@ public sealed partial class FlightMapPage : Page
                 if (FlightPreviewCard.Visibility == Visibility.Visible)
                 {
                     PopulatePreviewCard(_activeNode, _spotlightItem);
-                    PositionPreviewCardForNode(_activeNode);
+                    if (!_isCardManuallyPositioned)
+                    {
+                        PositionPreviewCardForNode(_activeNode, animateGlide: false);
+                    }
                 }
             }
         }
 
         RepositionMarkerVisuals(vw, vh);
+        _highlightedActiveKey = null;
+        _highlightedHoverKey = null;
         UpdateMarkerSelectionHighlights();
         UpdateStatsAndEmptyState();
     }
 
     private MarkerVisualEntry CreateMarkerVisual(FlightMapNode node)
     {
-        Color accent = GetNodeAccentColor(node.SourceCategory);
+        var brushes = MarkerBrushPalette[node.SourceCategory];
         bool isCluster = node.IsCluster;
         double hitSize = isCluster ? 42.0 : 30.0;
 
@@ -753,7 +934,7 @@ public sealed partial class FlightMapPage : Page
         {
             Width = hitSize,
             Height = hitSize,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = TransparentBrush,
             Tag = node
         };
 
@@ -761,8 +942,8 @@ public sealed partial class FlightMapPage : Page
         {
             Width = isCluster ? 38.0 : 24.0,
             Height = isCluster ? 38.0 : 24.0,
-            Fill = new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)),
-            Stroke = new SolidColorBrush(Color.FromArgb(145, accent.R, accent.G, accent.B)),
+            Fill = brushes.IdleHaloFill,
+            Stroke = brushes.IdleHaloStroke,
             StrokeThickness = 1.2,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -779,8 +960,8 @@ public sealed partial class FlightMapPage : Page
                 Height = 26,
                 Padding = new Thickness(6, 0, 6, 0),
                 CornerRadius = new CornerRadius(13),
-                Background = new SolidColorBrush(DarkInkColor),
-                BorderBrush = new SolidColorBrush(accent),
+                Background = DarkInkBrush,
+                BorderBrush = brushes.Core,
                 BorderThickness = new Thickness(2.2),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -790,7 +971,7 @@ public sealed partial class FlightMapPage : Page
                     Text = countText,
                     FontSize = 11,
                     FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                    Foreground = new SolidColorBrush(Colors.White),
+                    Foreground = WhiteBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }
@@ -803,8 +984,8 @@ public sealed partial class FlightMapPage : Page
                 Width = 15,
                 Height = 15,
                 CornerRadius = new CornerRadius(7.5),
-                Background = new SolidColorBrush(accent),
-                BorderBrush = new SolidColorBrush(Colors.White),
+                Background = brushes.Core,
+                BorderBrush = WhiteBrush,
                 BorderThickness = new Thickness(2.2),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -814,7 +995,7 @@ public sealed partial class FlightMapPage : Page
                     {
                         Width = 4.5,
                         Height = 4.5,
-                        Fill = new SolidColorBrush(DarkInkColor),
+                        Fill = DarkInkBrush,
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
                     }
@@ -824,6 +1005,7 @@ public sealed partial class FlightMapPage : Page
 
         root.Children.Add(halo);
         root.Children.Add(coreBadge);
+        Canvas.SetZIndex(root, isCluster ? 14 : 10);
 
         root.PointerEntered += OnMarkerPointerEntered;
         root.PointerExited += OnMarkerPointerExited;
@@ -835,7 +1017,6 @@ public sealed partial class FlightMapPage : Page
             Node = node,
             RootElement = root,
             HaloEllipse = halo,
-            CoreBadge = coreBadge,
             HalfSize = hitSize * 0.5
         };
     }
@@ -867,45 +1048,54 @@ public sealed partial class FlightMapPage : Page
         }
     }
 
+    /// <summary>
+    /// Updates only the markers whose active/hover highlight actually changed (O(1) instead of animating every marker).
+    /// </summary>
     private void UpdateMarkerSelectionHighlights()
     {
-        string? activeKey = _activeNode?.NodeKey;
+        string? newActiveKey = _activeNode?.NodeKey;
+        string? newHoverKey = _hoveredMarkerKey;
 
-        foreach (var entry in _markerVisuals.Values)
+        string? prevActive = _highlightedActiveKey;
+        string? prevHover = _highlightedHoverKey;
+
+        _highlightedActiveKey = newActiveKey;
+        _highlightedHoverKey = newHoverKey;
+
+        ApplySingleMarkerHighlight(prevActive);
+        if (prevHover != prevActive) ApplySingleMarkerHighlight(prevHover);
+        if (newActiveKey != prevActive && newActiveKey != prevHover) ApplySingleMarkerHighlight(newActiveKey);
+        if (newHoverKey != prevActive && newHoverKey != prevHover && newHoverKey != newActiveKey) ApplySingleMarkerHighlight(newHoverKey);
+    }
+
+    private void ApplySingleMarkerHighlight(string? key)
+    {
+        if (string.IsNullOrEmpty(key) || !_markerVisuals.TryGetValue(key, out var entry)) return;
+
+        bool isActive = string.Equals(key, _highlightedActiveKey, StringComparison.Ordinal);
+        bool isHovered = string.Equals(key, _highlightedHoverKey, StringComparison.Ordinal);
+        var brushes = MarkerBrushPalette[entry.Node.SourceCategory];
+
+        Canvas.SetZIndex(entry.RootElement, isActive ? 30 : (isHovered ? 22 : (entry.Node.IsCluster ? 14 : 10)));
+
+        if (isActive || isHovered)
         {
-            bool isActive = string.Equals(entry.Node.NodeKey, activeKey, StringComparison.Ordinal);
-            bool isHovered = string.Equals(entry.Node.NodeKey, _hoveredMarkerKey, StringComparison.Ordinal);
-
-            Color accent = GetNodeAccentColor(entry.Node.SourceCategory);
-            Canvas.SetZIndex(entry.RootElement, isActive ? 30 : (entry.Node.IsCluster ? 14 : 10));
-
-            if (isActive || isHovered)
-            {
-                entry.HaloEllipse.Fill = new SolidColorBrush(Color.FromArgb(92, accent.R, accent.G, accent.B));
-                entry.HaloEllipse.Stroke = new SolidColorBrush(Colors.White);
-                entry.HaloEllipse.StrokeThickness = 1.6;
-                CompositionMotionHelper.AnimateCardScale(entry.RootElement, isActive ? 1.28f : 1.18f);
-            }
-            else
-            {
-                entry.HaloEllipse.Fill = new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B));
-                entry.HaloEllipse.Stroke = new SolidColorBrush(Color.FromArgb(145, accent.R, accent.G, accent.B));
-                entry.HaloEllipse.StrokeThickness = 1.2;
-                CompositionMotionHelper.AnimateCardScale(entry.RootElement, 1.0f);
-            }
+            entry.HaloEllipse.Fill = brushes.ActiveHaloFill;
+            entry.HaloEllipse.Stroke = WhiteBrush;
+            entry.HaloEllipse.StrokeThickness = 1.6;
+            CompositionMotionHelper.AnimateCardScale(entry.RootElement, isActive ? 1.28f : 1.18f);
+        }
+        else
+        {
+            entry.HaloEllipse.Fill = brushes.IdleHaloFill;
+            entry.HaloEllipse.Stroke = brushes.IdleHaloStroke;
+            entry.HaloEllipse.StrokeThickness = 1.2;
+            CompositionMotionHelper.AnimateCardScale(entry.RootElement, 1.0f);
         }
     }
 
-    private static Color GetNodeAccentColor(FlightNodeSourceCategory category) => category switch
-    {
-        FlightNodeSourceCategory.SyncedBoth => EmeraldColor,
-        FlightNodeSourceCategory.CloudOnly => CyanColor,
-        FlightNodeSourceCategory.MemoryCardOnly => AmberColor,
-        _ => MixedVioletColor
-    };
-
     // =========================================================================
-    // Marker Hover, Pinning & Related Footage Preview Card
+    // Marker Hover, Click-to-Pin with Trajectory Clearance, & Card Dragging
     // =========================================================================
 
     private void OnMarkerPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -940,7 +1130,7 @@ public sealed partial class FlightMapPage : Page
             _hoveredMarkerKey = null;
         }
 
-        if (!_isPointerPressed)
+        if (!_isPointerPressed && !_isDraggingCard)
         {
             UpdateCursorSafe(InputSystemCursorShape.Arrow);
         }
@@ -981,8 +1171,23 @@ public sealed partial class FlightMapPage : Page
             return;
         }
 
-        ActivateNodePreview(node, pinned: true);
-        UpdateStatusHintPill();
+        // Clicking a flight point pins it and adapts card/camera placement so the trajectory is never covered!
+        bool isSameNodeAlreadyLoaded = _activeNode?.NodeKey == node.NodeKey && _heroTrajectory.HasValidCoordinates;
+        _isCardManuallyPositioned = false;
+        _manualDockIndex = -1;
+        _pendingPinnedAutoFrame = true;
+
+        if (isSameNodeAlreadyLoaded)
+        {
+            _isPreviewPinned = true;
+            UpdatePinnedCardButtonsVisibility();
+            UpdateStatusHintPill();
+            AdjustCardAndCameraForPinnedTrajectory();
+        }
+        else
+        {
+            ActivateNodePreview(node, pinned: true);
+        }
     }
 
     private void OnMarkerDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -998,9 +1203,15 @@ public sealed partial class FlightMapPage : Page
 
     private void OnPreviewCardSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_activeNode is not null && FlightPreviewCard.Visibility == Visibility.Visible)
+        if (_activeNode is null || FlightPreviewCard.Visibility != Visibility.Visible) return;
+
+        if (_isCardManuallyPositioned)
         {
-            PositionPreviewCardForNode(_activeNode);
+            ClampPreviewCardInsideViewport();
+        }
+        else
+        {
+            PositionPreviewCardForNode(_activeNode, animateGlide: false);
         }
     }
 
@@ -1011,7 +1222,7 @@ public sealed partial class FlightMapPage : Page
 
     private void OnInteractiveHandPointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isPointerPressed && _hoveredMarkerKey is null)
+        if (!_isPointerPressed && !_isDraggingCard && _hoveredMarkerKey is null)
         {
             UpdateCursorSafe(InputSystemCursorShape.Arrow);
         }
@@ -1026,17 +1237,147 @@ public sealed partial class FlightMapPage : Page
     private void OnPreviewCardPointerExited(object sender, PointerRoutedEventArgs e)
     {
         _isPointerInsideCard = false;
-        if (!_isPreviewPinned && _hoveredMarkerKey is null)
+        if (!_isPreviewPinned && !_isDraggingCard && _hoveredMarkerKey is null)
         {
             _hoverLeaveTimer.Stop();
             _hoverLeaveTimer.Start();
         }
     }
 
+    // Free drag-to-reposition on FlightPreviewCard
+    private void OnPreviewCardPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var pt = e.GetCurrentPoint(MapViewportGrid);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pt.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        // Do not hijack button clicks or scrollbar interaction
+        if (IsInsideControl<Button>(e.OriginalSource as DependencyObject) ||
+            IsInsideControl<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        _isDraggingCard = true;
+        _cardDragMoved = false;
+        _cardDragPointerId = e.Pointer.PointerId;
+        _cardDragDownViewportPt = pt.Position;
+        _cardDragStartLeft = double.IsNaN(Canvas.GetLeft(FlightPreviewCard)) ? 16.0 : Canvas.GetLeft(FlightPreviewCard);
+        _cardDragStartTop = double.IsNaN(Canvas.GetTop(FlightPreviewCard)) ? 72.0 : Canvas.GetTop(FlightPreviewCard);
+    }
+
+    private void OnPreviewCardPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDraggingCard || e.Pointer.PointerId != _cardDragPointerId) return;
+
+        var pos = e.GetCurrentPoint(MapViewportGrid).Position;
+        double dx = pos.X - _cardDragDownViewportPt.X;
+        double dy = pos.Y - _cardDragDownViewportPt.Y;
+
+        if (!_cardDragMoved && ((dx * dx) + (dy * dy)) >= 25.0)
+        {
+            _cardDragMoved = true;
+            _isCardGliding = false;
+            _isCardManuallyPositioned = true;
+            _isPreviewPinned = true;
+            UpdatePinnedCardButtonsVisibility();
+            UpdateStatusHintPill();
+            FlightPreviewCard.CapturePointer(e.Pointer);
+            UpdateCursorSafe(InputSystemCursorShape.SizeAll);
+        }
+
+        if (_cardDragMoved)
+        {
+            e.Handled = true;
+            var (vw, vh) = GetEffectiveViewportSize();
+            var (cardW, cardH) = GetCardSizeEstimate(_activeNode);
+            double rightLimit = _isFlightListOpen ? 326.0 : 16.0;
+            double maxLeft = Math.Max(16.0, vw - rightLimit - cardW);
+            double maxTop = Math.Max(72.0, vh - 60.0 - cardH);
+
+            double nextLeft = Math.Clamp(_cardDragStartLeft + dx, 16.0, maxLeft);
+            double nextTop = Math.Clamp(_cardDragStartTop + dy, 72.0, maxTop);
+            Canvas.SetLeft(FlightPreviewCard, nextLeft);
+            Canvas.SetTop(FlightPreviewCard, nextTop);
+        }
+    }
+
+    private void OnPreviewCardPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDraggingCard || e.Pointer.PointerId != _cardDragPointerId) return;
+        bool dragged = _cardDragMoved;
+        EndCardDrag(e.Pointer);
+        if (dragged)
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void OnPreviewCardPointerCanceled(object sender, PointerRoutedEventArgs e) => EndCardDrag(e.Pointer);
+    private void OnPreviewCardPointerCaptureLost(object sender, PointerRoutedEventArgs e) => EndCardDrag(null);
+
+    private void EndCardDrag(Pointer? pointer)
+    {
+        _isDraggingCard = false;
+        _cardDragMoved = false;
+        if (pointer is not null)
+        {
+            try { FlightPreviewCard.ReleasePointerCapture(pointer); } catch { }
+        }
+        UpdateCursorSafe(InputSystemCursorShape.Arrow);
+    }
+
+    private void OnCyclePreviewCardPositionClicked(object sender, RoutedEventArgs e)
+    {
+        if (_activeNode is null || FlightPreviewCard.Visibility != Visibility.Visible) return;
+
+        var (vw, vh) = GetEffectiveViewportSize();
+        var (cardW, cardH) = GetCardSizeEstimate(_activeNode);
+        double rightSafe = _isFlightListOpen ? 326.0 : 16.0;
+        double minLeft = 16.0;
+        double maxLeft = Math.Max(minLeft, vw - rightSafe - cardW);
+        double minTop = 72.0;
+        double maxTop = Math.Max(minTop, vh - 60.0 - cardH);
+
+        var corners = new (double Left, double Top)[]
+        {
+            (minLeft, minTop),   // Top-Left
+            (maxLeft, minTop),   // Top-Right
+            (minLeft, maxTop),   // Bottom-Left
+            (maxLeft, maxTop)    // Bottom-Right
+        };
+
+        double curLeft = double.IsNaN(Canvas.GetLeft(FlightPreviewCard)) ? minLeft : Canvas.GetLeft(FlightPreviewCard);
+        double curTop = double.IsNaN(Canvas.GetTop(FlightPreviewCard)) ? minTop : Canvas.GetTop(FlightPreviewCard);
+
+        // Pick next corner that actually moves the card away from its current spot
+        int startIdx = _manualDockIndex < 0 ? 0 : (_manualDockIndex + 1) % corners.Length;
+        int chosenIdx = startIdx;
+        for (int step = 0; step < corners.Length; step++)
+        {
+            int idx = (startIdx + step) % corners.Length;
+            double dist = Math.Abs(corners[idx].Left - curLeft) + Math.Abs(corners[idx].Top - curTop);
+            if (dist > 45.0)
+            {
+                chosenIdx = idx;
+                break;
+            }
+        }
+
+        _manualDockIndex = chosenIdx;
+        _isCardManuallyPositioned = true;
+        _isPreviewPinned = true;
+        UpdatePinnedCardButtonsVisibility();
+        UpdateStatusHintPill();
+        GlidePreviewCardTo(corners[chosenIdx].Left, corners[chosenIdx].Top, animate: true);
+    }
+
     private void OnHoverLeaveTimerTick(object? sender, object e)
     {
         _hoverLeaveTimer.Stop();
-        if (!_isPreviewPinned && !_isPointerInsideCard && _hoveredMarkerKey is null)
+        if (!_isPreviewPinned && !_isPointerInsideCard && !_isDraggingCard && _hoveredMarkerKey is null)
         {
             ClearActivePreview(animateFadeOut: true);
         }
@@ -1048,18 +1389,20 @@ public sealed partial class FlightMapPage : Page
         _isTrajectoryFadingOut = false;
         TrajectoryCanvas.Opacity = 1.0;
 
+        bool wasVisible = FlightPreviewCard.Visibility == Visibility.Visible;
         _activeNode = node;
         _isPreviewPinned = pinned;
+        _isCardManuallyPositioned = false;
+        _manualDockIndex = -1;
         _spotlightItem = preferredSpotlight ?? node.PrimaryItem;
 
-        // Start takeoff pulse ring at the active anchor / spotlight first point
+        // Start pure-GPU radar pulse at takeoff point (0 CPU/RAM cost)
         _pulseLat = _spotlightItem.Latitude ?? node.AnchorLatitude;
         _pulseLon = _spotlightItem.Longitude ?? node.AnchorLongitude;
-        _pulseStartTick = Environment.TickCount64;
-        _isPulseActive = true;
+        StartGpuTakeoffPulse();
 
         PopulatePreviewCard(node, _spotlightItem);
-        PositionPreviewCardForNode(node);
+        PositionPreviewCardForNode(node, animateGlide: wasVisible);
 
         CompositionMotionHelper.SetFloatingVisibleAnimated(
             FlightPreviewCard,
@@ -1072,7 +1415,6 @@ public sealed partial class FlightMapPage : Page
 
         UpdateMarkerSelectionHighlights();
         UpdateStatusHintPill();
-        EnsureRenderLoopRunning();
 
         _ = LoadAndAnimateTrajectoriesForNodeAsync(node, _spotlightItem);
     }
@@ -1082,12 +1424,16 @@ public sealed partial class FlightMapPage : Page
         _hoverLeaveTimer.Stop();
         CancelTrajectoryLoads();
         UnsubscribeActivePreviewProperties();
+        StopGpuTakeoffPulse();
 
         _activeNode = null;
         _spotlightItem = null;
         _isPreviewPinned = false;
+        _pendingPinnedAutoFrame = false;
         _isPointerInsideCard = false;
-        _isPulseActive = false;
+        _isCardManuallyPositioned = false;
+        _manualDockIndex = -1;
+        _isCardGliding = false;
 
         CompositionMotionHelper.SetFloatingVisibleAnimated(
             FlightPreviewCard,
@@ -1101,7 +1447,7 @@ public sealed partial class FlightMapPage : Page
         UpdateMarkerSelectionHighlights();
         UpdateStatusHintPill();
 
-        if (animateFadeOut && (_heroTrajectory.HasValidCoordinates || _secondaryPaths.Count > 0 || TakeoffPulseRing.Visibility == Visibility.Visible))
+        if (animateFadeOut && (_heroTrajectory.HasValidCoordinates || _secondaryPaths.Count > 0))
         {
             _isTrajectoryFadingOut = true;
             _fadeOutStartTick = Environment.TickCount64;
@@ -1113,10 +1459,19 @@ public sealed partial class FlightMapPage : Page
         }
     }
 
+    private void UpdatePinnedCardButtonsVisibility()
+    {
+        var vis = _isPreviewPinned ? Visibility.Visible : Visibility.Collapsed;
+        CloseSinglePinnedBtn.Visibility = vis;
+        MoveSingleCardBtn.Visibility = vis;
+        CloseClusterPinnedBtn.Visibility = vis;
+        MoveClusterCardBtn.Visibility = vis;
+    }
+
     private void PopulatePreviewCard(FlightMapNode node, UnifiedFootageItem? spotlight)
     {
         UnsubscribeActivePreviewProperties();
-        _clusterRowBorders.Clear();
+        ClearClusterRowVisuals();
 
         var loc = ViewModel.Loc;
         var primary = spotlight ?? node.PrimaryItem;
@@ -1125,7 +1480,7 @@ public sealed partial class FlightMapPage : Page
         {
             SingleFootagePreviewPanel.Visibility = Visibility.Visible;
             ClusterFootagePreviewPanel.Visibility = Visibility.Collapsed;
-            CloseSinglePinnedBtn.Visibility = _isPreviewPinned ? Visibility.Visible : Visibility.Collapsed;
+            UpdatePinnedCardButtonsVisibility();
 
             BindSingleFootageCard(primary);
             SubscribePreviewItemChanges(primary, () =>
@@ -1140,7 +1495,7 @@ public sealed partial class FlightMapPage : Page
         {
             SingleFootagePreviewPanel.Visibility = Visibility.Collapsed;
             ClusterFootagePreviewPanel.Visibility = Visibility.Visible;
-            CloseClusterPinnedBtn.Visibility = _isPreviewPinned ? Visibility.Visible : Visibility.Collapsed;
+            UpdatePinnedCardButtonsVisibility();
             ZoomClusterBtn.Visibility = node.CanZoomToSeparate ? Visibility.Visible : Visibility.Collapsed;
 
             string locTitle = node.Items
@@ -1151,7 +1506,6 @@ public sealed partial class FlightMapPage : Page
             ClusterLocationText.Text = locTitle;
             ClusterCountSubtitleText.Text = loc.Format("FlightMapClusterCountFormat", node.Count);
 
-            ClusterItemsStack.Children.Clear();
             foreach (var item in node.Items)
             {
                 var row = BuildClusterFootageRow(item, isSpotlight: item.UniqueKey == primary.UniqueKey);
@@ -1161,6 +1515,23 @@ public sealed partial class FlightMapPage : Page
 
             UpdateClusterTelemetryBanner(primary, isLoading: primary.HasSrt && ViewModel.TryGetCachedFlightTrajectory(primary) is null);
         }
+    }
+
+    private void ClearClusterRowVisuals()
+    {
+        foreach (var img in _clusterRowImages)
+        {
+            ClearImageSource(img);
+        }
+        _clusterRowImages.Clear();
+
+        foreach (var row in _clusterRowBorders.Values)
+        {
+            row.PointerEntered -= OnClusterRowPointerEntered;
+            row.Tapped -= OnClusterRowTapped;
+        }
+        _clusterRowBorders.Clear();
+        ClusterItemsStack.Children.Clear();
     }
 
     private void BindSingleFootageCard(UnifiedFootageItem item)
@@ -1260,12 +1631,11 @@ public sealed partial class FlightMapPage : Page
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        // Thumbnail box
         var thumbGrid = new Grid
         {
             Height = 44,
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Color.FromArgb(140, 8, 12, 22))
+            Background = ThumbBackdropBrush
         };
         thumbGrid.Children.Add(new VaultIcon
         {
@@ -1278,6 +1648,7 @@ public sealed partial class FlightMapPage : Page
 
         var thumbImg = new Image { Stretch = Stretch.UniformToFill };
         SetImageSourceSafe(thumbImg, item.EffectiveThumbnailPath, decodeWidth: 160);
+        _clusterRowImages.Add(thumbImg);
         thumbGrid.Children.Add(thumbImg);
 
         if (!string.IsNullOrWhiteSpace(item.FormattedDuration))
@@ -1289,13 +1660,13 @@ public sealed partial class FlightMapPage : Page
                 Margin = new Thickness(0, 0, 3, 3),
                 Padding = new Thickness(4, 1, 4, 1),
                 CornerRadius = new CornerRadius(4),
-                Background = new SolidColorBrush(Color.FromArgb(200, 9, 13, 22)),
+                Background = DurationPillBgBrush,
                 Child = new TextBlock
                 {
                     Text = item.FormattedDuration,
                     FontSize = 9,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Colors.White)
+                    Foreground = WhiteBrush
                 }
             });
         }
@@ -1303,7 +1674,6 @@ public sealed partial class FlightMapPage : Page
         Grid.SetColumn(thumbGrid, 0);
         rowGrid.Children.Add(thumbGrid);
 
-        // Info stack
         var infoStack = new StackPanel { Spacing = 1.5, VerticalAlignment = VerticalAlignment.Center };
         infoStack.Children.Add(new TextBlock
         {
@@ -1333,7 +1703,7 @@ public sealed partial class FlightMapPage : Page
                 Text = srtMeta,
                 FontSize = 10,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(CyanColor),
+                Foreground = CyanTextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
         }
@@ -1372,17 +1742,13 @@ public sealed partial class FlightMapPage : Page
     {
         if (isSpotlight)
         {
-            rowBorder.Background = new SolidColorBrush(Color.FromArgb(46, 56, 189, 248));
-            rowBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(170, 56, 189, 248));
+            rowBorder.Background = SpotlightRowBgBrush;
+            rowBorder.BorderBrush = SpotlightRowBorderBrush;
         }
         else
         {
-            bool isLight = ActualTheme == ElementTheme.Light;
-            rowBorder.Background = new SolidColorBrush(
-                isLight
-                    ? Color.FromArgb(220, 241, 245, 249)
-                    : Color.FromArgb(72, 30, 41, 59));
-            rowBorder.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            rowBorder.Background = ActualTheme == ElementTheme.Light ? RowLightBgBrush : RowDarkBgBrush;
+            rowBorder.BorderBrush = TransparentBrush;
         }
     }
 
@@ -1400,8 +1766,7 @@ public sealed partial class FlightMapPage : Page
 
         _pulseLat = item.Latitude ?? _activeNode.AnchorLatitude;
         _pulseLon = item.Longitude ?? _activeNode.AnchorLongitude;
-        _pulseStartTick = Environment.TickCount64;
-        _isPulseActive = true;
+        UpdateGpuTakeoffPulsePosition();
 
         _ = LoadAndAnimateTrajectoriesForNodeAsync(_activeNode, item);
     }
@@ -1439,42 +1804,179 @@ public sealed partial class FlightMapPage : Page
         }
     }
 
-    private void PositionPreviewCardForNode(FlightMapNode node)
+    // =========================================================================
+    // Smart Trajectory-Avoiding Card Placement & Smooth Card Glide
+    // =========================================================================
+
+    private (double Width, double Height) GetCardSizeEstimate(FlightMapNode? node)
+    {
+        double cardW = FlightPreviewCard.ActualWidth > 40 ? FlightPreviewCard.ActualWidth : 334.0;
+        double estH = node is { IsCluster: true }
+            ? Math.Min(416.0, 128.0 + (Math.Min(node.Count, 4) * 64.0))
+            : 348.0;
+        double cardH = FlightPreviewCard.ActualHeight > 40 ? FlightPreviewCard.ActualHeight : estH;
+        return (cardW, cardH);
+    }
+
+    private List<(double X, double Y)>? ProjectActiveTrajectoryForPlacement(double vw, double vh)
+    {
+        if (!_heroTrajectory.HasValidCoordinates) return null;
+
+        var pts = _heroTrajectory.Points;
+        int stride = Math.Max(1, pts.Count / 96);
+        var projected = new List<(double X, double Y)>(Math.Min(pts.Count, 100));
+
+        for (int i = 0; i < pts.Count; i += stride)
+        {
+            projected.Add(TelemetryTrajectoryBuilder.ProjectToViewport(
+                pts[i].Latitude, pts[i].Longitude, _centerLat, _centerLon, _zoom, vw, vh));
+        }
+
+        var last = pts[^1];
+        projected.Add(TelemetryTrajectoryBuilder.ProjectToViewport(
+            last.Latitude, last.Longitude, _centerLat, _centerLon, _zoom, vw, vh));
+
+        return projected;
+    }
+
+    private PopoverPlacement PositionPreviewCardForNode(FlightMapNode node, bool animateGlide)
+    {
+        var (vw, vh) = GetEffectiveViewportSize();
+        if (vw <= 40 || vh <= 40)
+        {
+            return new PopoverPlacement(16.0, 72.0, false);
+        }
+
+        double anchorLat = _spotlightItem?.Latitude ?? node.AnchorLatitude;
+        double anchorLon = _spotlightItem?.Longitude ?? node.AnchorLongitude;
+        var (anchorX, anchorY) = TelemetryTrajectoryBuilder.ProjectToViewport(
+            anchorLat, anchorLon, _centerLat, _centerLon, _zoom, vw, vh);
+
+        var (cardW, cardH) = GetCardSizeEstimate(node);
+        double rightSafe = _isFlightListOpen ? 326.0 : 16.0;
+        var trajScreenPts = ProjectActiveTrajectoryForPlacement(vw, vh);
+
+        var placement = FlightMapEngine.ComputeTrajectoryAwarePopoverPlacement(
+            anchorX,
+            anchorY,
+            trajScreenPts,
+            cardW,
+            cardH,
+            vw,
+            vh,
+            topSafeMargin: 72.0,
+            bottomSafeMargin: 60.0,
+            leftSafeMargin: 16.0,
+            rightSafeMargin: rightSafe,
+            gapPx: node.IsCluster ? 26.0 : 22.0);
+
+        GlidePreviewCardTo(placement.Left, placement.Top, animate: animateGlide);
+        return placement;
+    }
+
+    /// <summary>
+    /// When the user clicks a flight point to pin it, automatically ensures the footage card does not cover
+    /// the flight path — gliding to an unobstructed side, or smoothly framing the trajectory beside the card
+    /// if the path currently overlaps every slot or extends outside the viewport.
+    /// </summary>
+    private void AdjustCardAndCameraForPinnedTrajectory()
+    {
+        _pendingPinnedAutoFrame = false;
+        if (_activeNode is null || _isCardManuallyPositioned) return;
+
+        var (vw, vh) = GetEffectiveViewportSize();
+        if (vw <= 100 || vh <= 100) return;
+
+        var placement = PositionPreviewCardForNode(_activeNode, animateGlide: true);
+        if (!_heroTrajectory.HasValidCoordinates || _heroTrajectory.SpanMeters < 4.0)
+        {
+            return;
+        }
+
+        // Check whether trajectory extends outside visible safe margins
+        var trajPts = ProjectActiveTrajectoryForPlacement(vw, vh);
+        bool isClipped = false;
+        double sumX = 0;
+        if (trajPts is { Count: > 0 })
+        {
+            double rightBound = _isFlightListOpen ? (vw - 322.0) : (vw - 24.0);
+            foreach (var (px, py) in trajPts)
+            {
+                sumX += px;
+                if (px < 24.0 || px > rightBound || py < 74.0 || py > vh - 64.0)
+                {
+                    isClipped = true;
+                }
+            }
+        }
+
+        if (!placement.HasTrajectoryOverlap && !isClipped)
+        {
+            return;
+        }
+
+        // Frame the trajectory cleanly in the open map half opposite the docked footage card
+        var (cardW, cardH) = GetCardSizeEstimate(_activeNode);
+        double avgTrajX = trajPts is { Count: > 0 } ? (sumX / trajPts.Count) : (vw * 0.5);
+        bool dockOnLeft = _isFlightListOpen || avgTrajX >= (vw * 0.5);
+
+        double effectiveVw = _isFlightListOpen ? Math.Max(420.0, vw - 316.0) : vw;
+        var fit = FlightMapEngine.ComputeTrajectoryFitWithCardClearance(
+            _heroTrajectory,
+            effectiveVw,
+            vh,
+            cardW,
+            reserveCardOnLeft: dockOnLeft,
+            paddingPx: 88.0);
+
+        double rightSafe = _isFlightListOpen ? 326.0 : 16.0;
+        double dockLeft = dockOnLeft ? 16.0 : Math.Max(16.0, vw - rightSafe - cardW);
+        double dockTop = Math.Clamp((vh - cardH) * 0.45, 72.0, Math.Max(72.0, vh - 60.0 - cardH));
+
+        GlidePreviewCardTo(dockLeft, dockTop, animate: true);
+        AnimateCameraTo(fit.CenterLatitude, fit.CenterLongitude, fit.Zoom, durationMs: 360.0);
+    }
+
+    private void GlidePreviewCardTo(double targetLeft, double targetTop, bool animate)
+    {
+        double curLeft = Canvas.GetLeft(FlightPreviewCard);
+        double curTop = Canvas.GetTop(FlightPreviewCard);
+
+        if (!animate ||
+            FlightPreviewCard.Visibility != Visibility.Visible ||
+            double.IsNaN(curLeft) || double.IsNaN(curTop) ||
+            (Math.Abs(curLeft - targetLeft) < 2.0 && Math.Abs(curTop - targetTop) < 2.0))
+        {
+            _isCardGliding = false;
+            Canvas.SetLeft(FlightPreviewCard, targetLeft);
+            Canvas.SetTop(FlightPreviewCard, targetTop);
+            return;
+        }
+
+        _cardGlideFromLeft = curLeft;
+        _cardGlideFromTop = curTop;
+        _cardGlideToLeft = targetLeft;
+        _cardGlideToTop = targetTop;
+        _cardGlideStartTick = Environment.TickCount64;
+        _isCardGliding = true;
+        EnsureRenderLoopRunning();
+    }
+
+    private void ClampPreviewCardInsideViewport()
     {
         var (vw, vh) = GetEffectiveViewportSize();
         if (vw <= 40 || vh <= 40) return;
 
-        var (anchorX, anchorY) = TelemetryTrajectoryBuilder.ProjectToViewport(
-            node.AnchorLatitude,
-            node.AnchorLongitude,
-            _centerLat,
-            _centerLon,
-            _zoom,
-            vw,
-            vh);
+        var (cardW, cardH) = GetCardSizeEstimate(_activeNode);
+        double rightSafe = _isFlightListOpen ? 326.0 : 16.0;
+        double maxLeft = Math.Max(16.0, vw - rightSafe - cardW);
+        double maxTop = Math.Max(72.0, vh - 60.0 - cardH);
 
-        double cardW = FlightPreviewCard.ActualWidth > 40 ? FlightPreviewCard.ActualWidth : 334.0;
-        double estH = node.IsCluster
-            ? Math.Min(410.0, 128.0 + (Math.Min(node.Count, 4) * 64.0))
-            : 342.0;
-        double cardH = FlightPreviewCard.ActualHeight > 40 ? FlightPreviewCard.ActualHeight : estH;
+        double curLeft = double.IsNaN(Canvas.GetLeft(FlightPreviewCard)) ? 16.0 : Canvas.GetLeft(FlightPreviewCard);
+        double curTop = double.IsNaN(Canvas.GetTop(FlightPreviewCard)) ? 72.0 : Canvas.GetTop(FlightPreviewCard);
 
-        double rightLimitW = _isFlightListOpen ? Math.Max(380.0, vw - 322.0) : vw;
-
-        var placement = FlightMapEngine.ComputePopoverPlacement(
-            anchorX,
-            anchorY,
-            cardW,
-            cardH,
-            rightLimitW,
-            vh,
-            topSafeMargin: 72.0,
-            bottomSafeMargin: 60.0,
-            sideSafeMargin: 16.0,
-            pinGapPx: node.IsCluster ? 26.0 : 20.0);
-
-        Canvas.SetLeft(FlightPreviewCard, placement.Left);
-        Canvas.SetTop(FlightPreviewCard, placement.Top);
+        Canvas.SetLeft(FlightPreviewCard, Math.Clamp(curLeft, 16.0, maxLeft));
+        Canvas.SetTop(FlightPreviewCard, Math.Clamp(curTop, 72.0, maxTop));
     }
 
     private void SubscribePreviewItemChanges(UnifiedFootageItem item, Action onChanged)
@@ -1503,7 +2005,68 @@ public sealed partial class FlightMapPage : Page
     }
 
     // =========================================================================
-    // Asynchronous Trajectory Loading & Smooth 60fps Path Reveal Animation
+    // Pure-GPU Takeoff Radar Pulse (Runs in DWM Compositor — 0 C# Loop / 0 RAM)
+    // =========================================================================
+
+    private void StartGpuTakeoffPulse()
+    {
+        _isPulseShown = true;
+        TakeoffPulseRing.Visibility = Visibility.Visible;
+        UpdateGpuTakeoffPulsePosition();
+
+        var visual = ElementCompositionPreview.GetElementVisual(TakeoffPulseRing);
+        visual.CenterPoint = new Vector3(28f, 28f, 0f);
+        var compositor = visual.Compositor;
+
+        var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.35f, 1.0f));
+
+        var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+        scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.36f, 0.36f, 1.0f));
+        scaleAnim.InsertKeyFrame(1.0f, new Vector3(1.42f, 1.42f, 1.0f), easeOut);
+        scaleAnim.Duration = TimeSpan.FromMilliseconds(1500);
+        scaleAnim.IterationBehavior = AnimationIterationBehavior.Forever;
+
+        var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+        opacityAnim.InsertKeyFrame(0.0f, 0.85f);
+        opacityAnim.InsertKeyFrame(1.0f, 0.0f, easeOut);
+        opacityAnim.Duration = TimeSpan.FromMilliseconds(1500);
+        opacityAnim.IterationBehavior = AnimationIterationBehavior.Forever;
+
+        visual.StartAnimation("Scale", scaleAnim);
+        visual.StartAnimation("Opacity", opacityAnim);
+    }
+
+    private void UpdateGpuTakeoffPulsePosition()
+    {
+        if (!_isPulseShown) return;
+        var (vw, vh) = GetEffectiveViewportSize();
+        if (vw <= 4 || vh <= 4) return;
+
+        var (pulseX, pulseY) = TelemetryTrajectoryBuilder.ProjectToViewport(
+            _pulseLat, _pulseLon, _centerLat, _centerLon, _zoom, vw, vh);
+        Canvas.SetLeft(TakeoffPulseRing, pulseX - 28.0);
+        Canvas.SetTop(TakeoffPulseRing, pulseY - 28.0);
+    }
+
+    private void StopGpuTakeoffPulse()
+    {
+        _isPulseShown = false;
+        TakeoffPulseRing.Visibility = Visibility.Collapsed;
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(TakeoffPulseRing);
+            visual.StopAnimation("Scale");
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1.0f;
+            visual.Scale = Vector3.One;
+        }
+        catch
+        {
+        }
+    }
+
+    // =========================================================================
+    // Asynchronous Trajectory Loading & Strictly-Finite Draw-In Animation
     // =========================================================================
 
     private async Task LoadAndAnimateTrajectoriesForNodeAsync(FlightMapNode node, UnifiedFootageItem spotlight)
@@ -1518,19 +2081,10 @@ public sealed partial class FlightMapPage : Page
 
         try
         {
-            // Instant hit check for zero-latency hero animation
             var cachedHero = ViewModel.TryGetCachedFlightTrajectory(spotlight);
             if (cachedHero is not null)
             {
-                StartHeroTrajectoryAnimation(cachedHero, spotlight);
-                if (!node.IsCluster)
-                {
-                    ApplySingleTrajectoryStats(cachedHero);
-                }
-                else
-                {
-                    UpdateClusterTelemetryBanner(spotlight, isLoading: false, loaded: cachedHero);
-                }
+                OnHeroTrajectoryReady(node, spotlight, cachedHero);
             }
             else if (spotlight.HasSrt)
             {
@@ -1552,19 +2106,12 @@ public sealed partial class FlightMapPage : Page
                     return;
                 }
 
-                StartHeroTrajectoryAnimation(loadedHero, spotlight);
-                if (!node.IsCluster)
-                {
-                    ApplySingleTrajectoryStats(loadedHero);
-                }
-                else
-                {
-                    UpdateClusterTelemetryBanner(spotlight, isLoading: false, loaded: loadedHero);
-                }
+                OnHeroTrajectoryReady(node, spotlight, loadedHero);
             }
             else
             {
                 ClearHeroPolylinesOnly();
+                _pendingPinnedAutoFrame = false;
                 if (!node.IsCluster)
                 {
                     ApplySingleTrajectoryStats(DroneTrajectorySummary.Empty);
@@ -1575,7 +2122,6 @@ public sealed partial class FlightMapPage : Page
                 }
             }
 
-            // Load & gently animate secondary cluster trajectories in background (if cluster)
             ClearSecondaryTrajectories();
             if (!node.IsCluster) return;
 
@@ -1612,6 +2158,7 @@ public sealed partial class FlightMapPage : Page
         {
             if (!ct.IsCancellationRequested && _activeNode?.NodeKey == expectedNodeKey)
             {
+                _pendingPinnedAutoFrame = false;
                 if (!node.IsCluster)
                 {
                     ApplySingleTrajectoryStats(DroneTrajectorySummary.Empty);
@@ -1621,6 +2168,30 @@ public sealed partial class FlightMapPage : Page
                     UpdateClusterTelemetryBanner(spotlight, isLoading: false, loaded: null);
                 }
             }
+        }
+    }
+
+    private void OnHeroTrajectoryReady(FlightMapNode node, UnifiedFootageItem spotlight, DroneTrajectorySummary trajectory)
+    {
+        StartHeroTrajectoryAnimation(trajectory, spotlight);
+
+        if (!node.IsCluster)
+        {
+            ApplySingleTrajectoryStats(trajectory);
+        }
+        else
+        {
+            UpdateClusterTelemetryBanner(spotlight, isLoading: false, loaded: trajectory);
+        }
+
+        // Automatically reposition card (and camera when clicked/pinned) so the flight path is never covered!
+        if (_pendingPinnedAutoFrame && _isPreviewPinned)
+        {
+            AdjustCardAndCameraForPinnedTrajectory();
+        }
+        else if (!_isCardManuallyPositioned)
+        {
+            PositionPreviewCardForNode(node, animateGlide: true);
         }
     }
 
@@ -1639,16 +2210,17 @@ public sealed partial class FlightMapPage : Page
         var home = _heroTrajectory.Points[0];
         _pulseLat = home.Latitude;
         _pulseLon = home.Longitude;
-        _pulseStartTick = Environment.TickCount64;
-        _isPulseActive = true;
+        UpdateGpuTakeoffPulsePosition();
 
         _heroAnimStartTick = Environment.TickCount64;
+        _heroLastPolylineDrawTick = 0;
         _heroAnimDurationMs = FlightMapEngine.ComputeFlightRevealDurationMs(_heroTrajectory);
         _heroLastProgress = 0.0;
         _isHeroAnimating = true;
+        _heroGhostDirty = true;
+        _heroActiveDirty = true;
 
         HeroGhostPolyline.Opacity = 0.0;
-        HeroGhostCasingPolyline.Opacity = 0.0;
         LandingEndDot.Visibility = Visibility.Collapsed;
         LandingEndDot.Opacity = 0.0;
 
@@ -1656,7 +2228,7 @@ public sealed partial class FlightMapPage : Page
         var (vw, vh) = GetEffectiveViewportSize();
         if (vw > 4 && vh > 4)
         {
-            RenderCurrentTrajectories(vw, vh);
+            RenderCurrentTrajectories(vw, vh, forceCameraRedraw: true);
         }
     }
 
@@ -1668,19 +2240,19 @@ public sealed partial class FlightMapPage : Page
         for (int i = 0; i < siblings.Count; i++)
         {
             var (item, traj) = siblings[i];
-            Color color = SecondaryPathPalette[i % SecondaryPathPalette.Length];
+            var activeBrush = SecondaryPathBrushes[i % SecondaryPathBrushes.Length];
 
             var casing = new Polyline
             {
-                Stroke = new SolidColorBrush(Color.FromArgb(120, 5, 10, 20)),
-                StrokeThickness = 4.2,
+                Stroke = SecondaryCasingBrush,
+                StrokeThickness = 4.0,
                 StrokeLineJoin = PenLineJoin.Round,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round
             };
             var active = new Polyline
             {
-                Stroke = new SolidColorBrush(color),
+                Stroke = activeBrush,
                 StrokeThickness = 2.2,
                 StrokeLineJoin = PenLineJoin.Round,
                 StrokeStartLineCap = PenLineCap.Round,
@@ -1697,7 +2269,7 @@ public sealed partial class FlightMapPage : Page
                 CasingLine = casing,
                 ActiveLine = active,
                 StartTick = baseTick + (i * 75L),
-                DurationMs = Math.Clamp(FlightMapEngine.ComputeFlightRevealDurationMs(traj) * 0.9, 750.0, 1550.0)
+                DurationMs = Math.Clamp(FlightMapEngine.ComputeFlightRevealDurationMs(traj) * 0.9, 750.0, 1500.0)
             });
         }
 
@@ -1707,8 +2279,23 @@ public sealed partial class FlightMapPage : Page
         }
     }
 
+    private void MarkAllTrajectoriesDirty()
+    {
+        _heroGhostDirty = true;
+        _heroActiveDirty = true;
+        foreach (var sec in _secondaryPaths)
+        {
+            sec.HasRenderedFinalFrame = false;
+        }
+    }
+
     private void ClearSecondaryTrajectories()
     {
+        foreach (var sec in _secondaryPaths)
+        {
+            sec.CasingLine.Points.Clear();
+            sec.ActiveLine.Points.Clear();
+        }
         _secondaryPaths.Clear();
         SecondaryTrajectoryCanvas.Children.Clear();
     }
@@ -1717,11 +2304,11 @@ public sealed partial class FlightMapPage : Page
     {
         _heroTrajectory = DroneTrajectorySummary.Empty;
         _isHeroAnimating = false;
+        _heroGhostDirty = false;
+        _heroActiveDirty = false;
         _heroLastProgress = 0.0;
 
-        HeroGhostCasingPolyline.Points.Clear();
         HeroGhostPolyline.Points.Clear();
-        HeroGlowPolyline.Points.Clear();
         HeroCasingPolyline.Points.Clear();
         HeroActivePolyline.Points.Clear();
 
@@ -1732,9 +2319,8 @@ public sealed partial class FlightMapPage : Page
     private void ClearTrajectoryVisualsImmediate()
     {
         _isTrajectoryFadingOut = false;
-        _isPulseActive = false;
         TrajectoryCanvas.Opacity = 1.0;
-        TakeoffPulseRing.Visibility = Visibility.Collapsed;
+        StopGpuTakeoffPulse();
         ClearHeroPolylinesOnly();
         ClearSecondaryTrajectories();
     }
@@ -1747,7 +2333,7 @@ public sealed partial class FlightMapPage : Page
     }
 
     // =========================================================================
-    // Unified 60fps CompositionTarget.Rendering Animation Loop
+    // Strictly-Finite CompositionTarget.Rendering Animation Loop (0 Idle Cost!)
     // =========================================================================
 
     private void EnsureRenderLoopRunning()
@@ -1775,6 +2361,7 @@ public sealed partial class FlightMapPage : Page
         }
 
         bool cameraMoved = false;
+        bool cameraJustFinished = false;
 
         // 1. Smooth camera fly-to / smooth wheel zoom interpolation
         if (_isCameraAnimating)
@@ -1792,17 +2379,36 @@ public sealed partial class FlightMapPage : Page
             if (rawT >= 1.0)
             {
                 _isCameraAnimating = false;
+                cameraJustFinished = true;
                 _zoom = _camTargetZoom;
                 (_centerLat, _centerLon) = TelemetryTrajectoryBuilder.NormalizedMercatorToLatLon(_camTargetNx, _camTargetNy);
                 RebuildClustersAndMarkers(forceRebuild: false);
             }
-            else if (Math.Abs(_zoom - _lastClusterZoom) >= 0.45)
+            else if (Math.Abs(_zoom - _lastClusterZoom) >= 0.55)
             {
                 RebuildClustersAndMarkers(forceRebuild: false);
             }
         }
 
-        // 2. Smooth trajectory fade-out on hover exit
+        // 2. Smooth floating card glide transition
+        if (_isCardGliding)
+        {
+            double gT = Math.Clamp((now - _cardGlideStartTick) / 195.0, 0.0, 1.0);
+            double inv = 1.0 - gT;
+            double eased = 1.0 - (inv * inv * inv);
+
+            double left = _cardGlideFromLeft + ((_cardGlideToLeft - _cardGlideFromLeft) * eased);
+            double top = _cardGlideFromTop + ((_cardGlideToTop - _cardGlideFromTop) * eased);
+            Canvas.SetLeft(FlightPreviewCard, left);
+            Canvas.SetTop(FlightPreviewCard, top);
+
+            if (gT >= 1.0)
+            {
+                _isCardGliding = false;
+            }
+        }
+
+        // 3. Smooth trajectory fade-out on hover exit
         if (_isTrajectoryFadingOut)
         {
             double fadeT = Math.Clamp((now - _fadeOutStartTick) / 180.0, 0.0, 1.0);
@@ -1813,7 +2419,7 @@ public sealed partial class FlightMapPage : Page
             }
         }
 
-        // 3. Advance hero & secondary path progress
+        // 4. Advance finite hero & secondary path progress
         bool anySecondaryAnimating = false;
         if (!_isTrajectoryFadingOut)
         {
@@ -1821,6 +2427,7 @@ public sealed partial class FlightMapPage : Page
             {
                 double rawP = Math.Clamp((now - _heroAnimStartTick) / Math.Max(1.0, _heroAnimDurationMs), 0.0, 1.0);
                 _heroLastProgress = rawP;
+                _heroActiveDirty = true;
                 if (rawP >= 1.0)
                 {
                     _isHeroAnimating = false;
@@ -1834,6 +2441,7 @@ public sealed partial class FlightMapPage : Page
                     if (now - sec.StartTick >= sec.DurationMs)
                     {
                         sec.IsComplete = true;
+                        sec.HasRenderedFinalFrame = false;
                     }
                     else
                     {
@@ -1845,18 +2453,19 @@ public sealed partial class FlightMapPage : Page
 
         if (cameraMoved)
         {
-            RefreshMapVisuals(updateTiles: true);
+            // During multi-zoom flight, ONLY reposition loaded tiles; fetch new target zoom tiles once camera lands!
+            RefreshMapVisuals(fetchNewTiles: cameraJustFinished);
         }
         else
         {
-            RenderCurrentTrajectories(vw, vh, now);
+            RenderCurrentTrajectories(vw, vh, forceCameraRedraw: false, nowOverride: now);
         }
 
         bool needsNextFrame = _isCameraAnimating ||
+                              _isCardGliding ||
                               _isTrajectoryFadingOut ||
                               _isHeroAnimating ||
-                              anySecondaryAnimating ||
-                              _isPulseActive;
+                              anySecondaryAnimating;
 
         if (!needsNextFrame)
         {
@@ -1864,41 +2473,40 @@ public sealed partial class FlightMapPage : Page
         }
     }
 
-    private void RenderCurrentTrajectories(double vw, double vh, long? nowOverride = null)
+    private void RenderCurrentTrajectories(double vw, double vh, bool forceCameraRedraw, long? nowOverride = null)
     {
         long now = nowOverride ?? Environment.TickCount64;
 
-        // Takeoff radar pulse ring
-        if (_isPulseActive && !_isTrajectoryFadingOut)
+        if (forceCameraRedraw && _isPulseShown)
         {
-            var (pulseX, pulseY) = TelemetryTrajectoryBuilder.ProjectToViewport(
-                _pulseLat, _pulseLon, _centerLat, _centerLon, _zoom, vw, vh);
-
-            double cycle = ((now - _pulseStartTick) % 1500L) / 1500.0;
-            double easeCycle = 1.0 - Math.Pow(1.0 - cycle, 2.2);
-            double scale = 0.36 + (easeCycle * 1.08);
-            double alpha = Math.Clamp((1.0 - cycle) * 0.85, 0.0, 0.85);
-
-            TakeoffPulseRing.Visibility = Visibility.Visible;
-            TakeoffPulseScale.ScaleX = scale;
-            TakeoffPulseScale.ScaleY = scale;
-            TakeoffPulseRing.Opacity = alpha;
-            Canvas.SetLeft(TakeoffPulseRing, pulseX - 28.0);
-            Canvas.SetTop(TakeoffPulseRing, pulseY - 28.0);
-        }
-        else if (!_isTrajectoryFadingOut)
-        {
-            TakeoffPulseRing.Visibility = Visibility.Collapsed;
+            UpdateGpuTakeoffPulsePosition();
         }
 
-        // Secondary cluster paths
+        // Secondary cluster paths — skip once complete unless camera moved
         foreach (var sec in _secondaryPaths)
         {
-            double rawP = Math.Clamp((now - sec.StartTick) / Math.Max(1.0, sec.DurationMs), 0.0, 1.0);
+            if (sec.IsComplete && sec.HasRenderedFinalFrame && !forceCameraRedraw)
+            {
+                continue;
+            }
+
+            double rawP = sec.IsComplete
+                ? 1.0
+                : Math.Clamp((now - sec.StartTick) / Math.Max(1.0, sec.DurationMs), 0.0, 1.0);
+
             if (rawP <= 0.001)
             {
-                sec.CasingLine.Points.Clear();
-                sec.ActiveLine.Points.Clear();
+                if (sec.ActiveLine.Points.Count > 0)
+                {
+                    sec.CasingLine.Points.Clear();
+                    sec.ActiveLine.Points.Clear();
+                }
+                continue;
+            }
+
+            bool isFinalFrame = rawP >= 0.9999;
+            if (!forceCameraRedraw && !isFinalFrame && (now - sec.LastDrawTick) < PolylineDrawThrottleMs)
+            {
                 continue;
             }
 
@@ -1908,6 +2516,13 @@ public sealed partial class FlightMapPage : Page
             var pts = ProjectPointsToPolyline(sample.RevealedPoints, vw, vh);
             sec.CasingLine.Points = ClonePointCollection(pts);
             sec.ActiveLine.Points = pts;
+            sec.LastDrawTick = now;
+
+            if (isFinalFrame)
+            {
+                sec.IsComplete = true;
+                sec.HasRenderedFinalFrame = true;
+            }
         }
 
         // Hero animated flight trajectory
@@ -1916,28 +2531,29 @@ public sealed partial class FlightMapPage : Page
             return;
         }
 
+        // Ghost full route guide: project ONCE per trajectory or camera move (never during draw-in!)
+        if (_heroGhostDirty || forceCameraRedraw)
+        {
+            HeroGhostPolyline.Points = ProjectTrajectoryFull(_heroTrajectory.Points, vw, vh);
+            _heroGhostDirty = false;
+        }
+
+        double ghostFade = Math.Clamp((now - _heroAnimStartTick) / 230.0, 0.0, 1.0);
+        HeroGhostPolyline.Opacity = ghostFade * 0.55;
+
+        if (!_heroActiveDirty && !forceCameraRedraw)
+        {
+            return;
+        }
+
         double heroRawP = _isHeroAnimating
             ? Math.Clamp((now - _heroAnimStartTick) / Math.Max(1.0, _heroAnimDurationMs), 0.0, 1.0)
             : _heroLastProgress;
 
-        // Ghost full route guide fades in smoothly over first 230ms
-        double ghostFade = Math.Clamp((now - _heroAnimStartTick) / 230.0, 0.0, 1.0);
-        HeroGhostCasingPolyline.Opacity = ghostFade * 0.45;
-        HeroGhostPolyline.Opacity = ghostFade * 0.50;
-
-        var ghostPts = ProjectTrajectoryFull(_heroTrajectory.Points, vw, vh);
-        HeroGhostCasingPolyline.Points = ClonePointCollection(ghostPts);
-        HeroGhostPolyline.Points = ghostPts;
-
         var heroSample = FlightMapEngine.SampleAnimatedTrajectory(_heroTrajectory, heroRawP);
         if (heroSample is null) return;
 
-        var activePts = ProjectPointsToPolyline(heroSample.RevealedPoints, vw, vh);
-        HeroGlowPolyline.Points = ClonePointCollection(activePts);
-        HeroCasingPolyline.Points = ClonePointCollection(activePts);
-        HeroActivePolyline.Points = activePts;
-
-        // Gliding directional drone chevron at exact leading tip
+        // Gliding directional drone chevron updates at full 60fps (cheap transform/position only)
         var (tipX, tipY) = TelemetryTrajectoryBuilder.ProjectToViewport(
             heroSample.TipLatitude,
             heroSample.TipLongitude,
@@ -1950,6 +2566,21 @@ public sealed partial class FlightMapPage : Page
         Canvas.SetTop(AnimatedDroneMarker, tipY - 17.0);
         AnimatedDroneHeadingRotate.Angle = heroSample.TipHeadingDegrees;
         AnimatedDroneMarker.Visibility = Visibility.Visible;
+
+        // Polyline D2D geometry redraw throttled cleanly (~30fps during active draw-in, immediate on final frame/camera move)
+        bool isHeroFinal = heroRawP >= 0.9999 || !_isHeroAnimating;
+        if (forceCameraRedraw || isHeroFinal || (now - _heroLastPolylineDrawTick) >= PolylineDrawThrottleMs)
+        {
+            var activePts = ProjectPointsToPolyline(heroSample.RevealedPoints, vw, vh);
+            HeroCasingPolyline.Points = ClonePointCollection(activePts);
+            HeroActivePolyline.Points = activePts;
+            _heroLastPolylineDrawTick = now;
+
+            if (isHeroFinal)
+            {
+                _heroActiveDirty = false;
+            }
+        }
 
         // Landing end dot pops in smoothly as trajectory arrives
         if (_heroTrajectory.SpanMeters >= 3.0 && heroRawP >= 0.82)
@@ -2011,7 +2642,7 @@ public sealed partial class FlightMapPage : Page
             {
                 double dx = px - lastX;
                 double dy = py - lastY;
-                if ((dx * dx) + (dy * dy) < 1.96) continue;
+                if ((dx * dx) + (dy * dy) < 2.25) continue;
             }
 
             collection.Add(new Point(px, py));
@@ -2042,7 +2673,6 @@ public sealed partial class FlightMapPage : Page
         (_camStartNx, _camStartNy) = TelemetryTrajectoryBuilder.LatLonToNormalizedMercator(_centerLat, _centerLon);
         (_camTargetNx, _camTargetNy) = TelemetryTrajectoryBuilder.LatLonToNormalizedMercator(targetLat, targetLon);
 
-        // Shortest horizontal wrap across antimeridian
         double dNx = _camTargetNx - _camStartNx;
         if (dNx > 0.5) _camTargetNx -= 1.0;
         else if (dNx < -0.5) _camTargetNx += 1.0;
@@ -2091,7 +2721,6 @@ public sealed partial class FlightMapPage : Page
 
     private void OnViewportPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
-        // Let ScrollViewers inside Preview Card or Flight List Drawer scroll naturally
         if (IsDescendantOf(e.OriginalSource as DependencyObject, FlightPreviewCard) ||
             IsDescendantOf(e.OriginalSource as DependencyObject, FlightListDrawer))
         {
@@ -2104,7 +2733,7 @@ public sealed partial class FlightMapPage : Page
 
         e.Handled = true;
         double zoomDelta = (delta / 120.0) * 0.65;
-        SmoothZoomByDeltaAt(zoomDelta, pt.Position.X, pt.Position.Y, durationMs: 125.0);
+        SmoothZoomByDeltaAt(zoomDelta, pt.Position.X, pt.Position.Y, durationMs: 120.0);
     }
 
     private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e)
@@ -2147,7 +2776,7 @@ public sealed partial class FlightMapPage : Page
             double newNx = _panStartCenterNx - (dx / worldPixels);
             double newNy = _panStartCenterNy - (dy / worldPixels);
             (_centerLat, _centerLon) = TelemetryTrajectoryBuilder.NormalizedMercatorToLatLon(newNx, newNy);
-            RefreshMapVisuals(updateTiles: true);
+            RefreshMapVisuals(fetchNewTiles: true);
         }
     }
 
@@ -2171,7 +2800,7 @@ public sealed partial class FlightMapPage : Page
     private void OnSurfaceDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         var pos = e.GetPosition(MapViewportGrid);
-        SmoothZoomByDeltaAt(+1.4, pos.X, pos.Y, durationMs: 260.0);
+        SmoothZoomByDeltaAt(+1.4, pos.X, pos.Y, durationMs: 250.0);
     }
 
     private void ReleasePointerState(Pointer? pointer)
@@ -2230,10 +2859,11 @@ public sealed partial class FlightMapPage : Page
             : TelemetryMapStyle.Satellite;
 
         UpdateLayerLabel();
+        ResetTileSession();
         var (vw, vh) = GetEffectiveViewportSize();
         if (vw > 4 && vh > 4)
         {
-            UpdateSlippyTiles(vw, vh);
+            UpdateSlippyTiles(vw, vh, fetchMissingTiles: true);
         }
     }
 
@@ -2253,13 +2883,13 @@ public sealed partial class FlightMapPage : Page
     private void OnZoomInClicked(object sender, RoutedEventArgs e)
     {
         var (vw, vh) = GetEffectiveViewportSize();
-        SmoothZoomByDeltaAt(+1.0, vw * 0.5, vh * 0.5, durationMs: 180.0);
+        SmoothZoomByDeltaAt(+1.0, vw * 0.5, vh * 0.5, durationMs: 170.0);
     }
 
     private void OnZoomOutClicked(object sender, RoutedEventArgs e)
     {
         var (vw, vh) = GetEffectiveViewportSize();
-        SmoothZoomByDeltaAt(-1.0, vw * 0.5, vh * 0.5, durationMs: 180.0);
+        SmoothZoomByDeltaAt(-1.0, vw * 0.5, vh * 0.5, durationMs: 170.0);
     }
 
     private void OnToggleFlightListClicked(object sender, RoutedEventArgs e)
@@ -2287,7 +2917,14 @@ public sealed partial class FlightMapPage : Page
 
         if (_activeNode is not null && FlightPreviewCard.Visibility == Visibility.Visible)
         {
-            PositionPreviewCardForNode(_activeNode);
+            if (_isCardManuallyPositioned)
+            {
+                ClampPreviewCardInsideViewport();
+            }
+            else
+            {
+                PositionPreviewCardForNode(_activeNode, animateGlide: true);
+            }
         }
     }
 
@@ -2325,12 +2962,30 @@ public sealed partial class FlightMapPage : Page
     {
         if (!_heroTrajectory.HasValidCoordinates) return;
         _isPreviewPinned = true;
-        CloseSinglePinnedBtn.Visibility = Visibility.Visible;
+        _isCardManuallyPositioned = false;
+        UpdatePinnedCardButtonsVisibility();
         UpdateStatusHintPill();
 
         var (vw, vh) = GetEffectiveViewportSize();
-        var fit = FlightMapEngine.ComputeTrajectoryFit(_heroTrajectory, vw, vh, paddingPx: 110.0);
-        AnimateCameraTo(fit.CenterLatitude, fit.CenterLongitude, fit.Zoom, durationMs: 380.0);
+        var (cardW, cardH) = GetCardSizeEstimate(_activeNode);
+        bool dockLeft = _isFlightListOpen ||
+                        (double.IsNaN(Canvas.GetLeft(FlightPreviewCard)) || Canvas.GetLeft(FlightPreviewCard) < (vw * 0.45));
+
+        double effectiveVw = _isFlightListOpen ? Math.Max(420.0, vw - 316.0) : vw;
+        var fit = FlightMapEngine.ComputeTrajectoryFitWithCardClearance(
+            _heroTrajectory,
+            effectiveVw,
+            vh,
+            cardW,
+            reserveCardOnLeft: dockLeft,
+            paddingPx: 88.0);
+
+        double rightSafe = _isFlightListOpen ? 326.0 : 16.0;
+        double dockLeftX = dockLeft ? 16.0 : Math.Max(16.0, vw - rightSafe - cardW);
+        double dockTopY = Math.Clamp((vh - cardH) * 0.45, 72.0, Math.Max(72.0, vh - 60.0 - cardH));
+
+        GlidePreviewCardTo(dockLeftX, dockTopY, animate: true);
+        AnimateCameraTo(fit.CenterLatitude, fit.CenterLongitude, fit.Zoom, durationMs: 360.0);
     }
 
     private void OnZoomClusterClicked(object sender, RoutedEventArgs e)
@@ -2388,25 +3043,17 @@ public sealed partial class FlightMapPage : Page
         if (sender is not Border { Tag: UnifiedFootageItem item } || !item.HasGpsCoordinates) return;
         e.Handled = true;
 
-        double targetZoom = Math.Max(_zoom, 16.0);
-        var cached = ViewModel.TryGetCachedFlightTrajectory(item);
-        if (cached is { HasValidCoordinates: true, SpanMeters: >= 4.0 })
-        {
-            var (vw, vh) = GetEffectiveViewportSize();
-            var fit = FlightMapEngine.ComputeTrajectoryFit(cached, Math.Max(320.0, vw - 310.0), vh, paddingPx: 110.0);
-            AnimateCameraTo(fit.CenterLatitude, fit.CenterLongitude, fit.Zoom, durationMs: 380.0);
-        }
-        else
-        {
-            AnimateCameraTo(item.Latitude!.Value, item.Longitude!.Value, targetZoom, durationMs: 380.0);
-        }
-
-        // Pin immediately once clusters catch up or using a synthetic single-item anchor until zoom settles
         var existingNode = _visibleNodes.FirstOrDefault(n =>
             n.Items.Any(i => string.Equals(i.UniqueKey, item.UniqueKey, StringComparison.Ordinal)));
+
+        _pendingPinnedAutoFrame = true;
         if (existingNode is not null)
         {
             ActivateNodePreview(existingNode, pinned: true, preferredSpotlight: item);
+        }
+        else
+        {
+            AnimateCameraTo(item.Latitude!.Value, item.Longitude!.Value, Math.Max(_zoom, 16.0), durationMs: 360.0);
         }
     }
 
@@ -2440,7 +3087,12 @@ public sealed partial class FlightMapPage : Page
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            target.Source = null;
+            ClearImageSource(target);
+            return;
+        }
+
+        if (string.Equals(target.Tag as string, path, StringComparison.OrdinalIgnoreCase) && target.Source is not null)
+        {
             return;
         }
 
@@ -2449,11 +3101,18 @@ public sealed partial class FlightMapPage : Page
             var bmp = new BitmapImage { DecodePixelWidth = decodeWidth };
             bmp.UriSource = new Uri(path, UriKind.Absolute);
             target.Source = bmp;
+            target.Tag = path;
         }
         catch
         {
-            target.Source = null;
+            ClearImageSource(target);
         }
+    }
+
+    private static void ClearImageSource(Image target)
+    {
+        target.Source = null;
+        target.Tag = null;
     }
 
     private static bool IsDescendantOf(DependencyObject? child, DependencyObject ancestor)
@@ -2462,6 +3121,17 @@ public sealed partial class FlightMapPage : Page
         while (cur is not null)
         {
             if (ReferenceEquals(cur, ancestor)) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
+    private static bool IsInsideControl<T>(DependencyObject? child) where T : DependencyObject
+    {
+        var cur = child;
+        while (cur is not null)
+        {
+            if (cur is T) return true;
             cur = VisualTreeHelper.GetParent(cur);
         }
         return false;

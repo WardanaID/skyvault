@@ -50,31 +50,18 @@
                     <!-- Secondary cluster flight paths container -->
                     <Canvas x:Name="SecondaryTrajectoryCanvas" IsHitTestVisible="False" />
 
-                    <!-- Expanding Takeoff Radar Pulse Ring -->
+                    <!-- Expanding Takeoff Radar Pulse Ring (Driven 100% on GPU Compositor — 0 CPU/RAM cost) -->
                     <Ellipse x:Name="TakeoffPulseRing"
                              Width="56"
                              Height="56"
                              Stroke="#CC38BDF8"
                              StrokeThickness="2.2"
                              Fill="#2238BDF8"
-                             RenderTransformOrigin="0.5,0.5"
-                             Visibility="Collapsed">
-                        <Ellipse.RenderTransform>
-                            <ScaleTransform x:Name="TakeoffPulseScale" ScaleX="0.4" ScaleY="0.4" />
-                        </Ellipse.RenderTransform>
-                    </Ellipse>
+                             Visibility="Collapsed" />
 
-                    <!-- Ghost Full Route Preview (Fades in gently to reveal full flight shape) -->
-                    <Polyline x:Name="HeroGhostCasingPolyline"
-                              Stroke="#88050A14"
-                              StrokeThickness="4.5"
-                              StrokeLineJoin="Round"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round"
-                              Opacity="0" />
-
+                    <!-- Ghost Full Route Preview (Projected ONCE per trajectory/camera move) -->
                     <Polyline x:Name="HeroGhostPolyline"
-                              Stroke="#99CBD5E1"
+                              Stroke="#AA94A3B8"
                               StrokeThickness="2.2"
                               StrokeDashArray="3,2.5"
                               StrokeLineJoin="Round"
@@ -82,17 +69,10 @@
                               StrokeEndLineCap="Round"
                               Opacity="0" />
 
-                    <!-- Active Animated Flight Trajectory (Outer Glow + Dark Casing + Radiant Cyan Core) -->
-                    <Polyline x:Name="HeroGlowPolyline"
-                              Stroke="#4438BDF8"
-                              StrokeThickness="10.5"
-                              StrokeLineJoin="Round"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round" />
-
+                    <!-- Active Animated Flight Trajectory (High-Contrast Casing + Radiant Cyan Core) -->
                     <Polyline x:Name="HeroCasingPolyline"
-                              Stroke="#D6050A14"
-                              StrokeThickness="6.2"
+                              Stroke="#D805101F"
+                              StrokeThickness="6.6"
                               StrokeLineJoin="Round"
                               StrokeStartLineCap="Round"
                               StrokeEndLineCap="Round" />
@@ -157,7 +137,12 @@
                             Visibility="Collapsed"
                             SizeChanged="OnPreviewCardSizeChanged"
                             PointerEntered="OnPreviewCardPointerEntered"
-                            PointerExited="OnPreviewCardPointerExited">
+                            PointerExited="OnPreviewCardPointerExited"
+                            PointerPressed="OnPreviewCardPointerPressed"
+                            PointerMoved="OnPreviewCardPointerMoved"
+                            PointerReleased="OnPreviewCardPointerReleased"
+                            PointerCanceled="OnPreviewCardPointerCanceled"
+                            PointerCaptureLost="OnPreviewCardPointerCaptureLost">
                         <Grid>
                             <!-- MODE A: Single Footage Card -->
                             <StackPanel x:Name="SingleFootagePreviewPanel" Visibility="Collapsed">
@@ -231,13 +216,27 @@
                                                    Foreground="#F8FAFC" />
                                     </Border>
 
-                                    <!-- Top-Right Sync Icon + Close Pin Button -->
+                                    <!-- Top-Right Sync Icon + Move Position + Close Pin Button -->
                                     <StackPanel HorizontalAlignment="Right"
                                                 VerticalAlignment="Top"
                                                 Margin="0,8,9,0"
                                                 Orientation="Horizontal"
                                                 Spacing="6">
                                         <ic:SyncStatusIcon x:Name="SingleSyncStatusIcon" VerticalAlignment="Center" />
+
+                                        <Button x:Name="MoveSingleCardBtn"
+                                                Visibility="Collapsed"
+                                                Width="24"
+                                                Height="24"
+                                                Padding="0"
+                                                CornerRadius="12"
+                                                Background="#BB090D16"
+                                                BorderBrush="#66FFFFFF"
+                                                BorderThickness="1"
+                                                Click="OnCyclePreviewCardPositionClicked"
+                                                ToolTipService.ToolTip="{x:Bind ViewModel.Loc.FlightMapTooltipMoveCard, Mode=OneWay}">
+                                            <ic:VaultIcon Symbol="SwitchPosition" FontSize="10.5" Foreground="White" />
+                                        </Button>
 
                                         <Button x:Name="CloseSinglePinnedBtn"
                                                 Visibility="Collapsed"
@@ -431,6 +430,17 @@
                                                 <ic:VaultIcon Symbol="Target" FontSize="11" Foreground="{ThemeResource VaultAccentBrush}" />
                                                 <TextBlock Text="{x:Bind ViewModel.Loc.FlightMapBtnZoomCluster, Mode=OneWay}" FontSize="11" />
                                             </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="MoveClusterCardBtn"
+                                                Visibility="Collapsed"
+                                                Width="26"
+                                                Height="26"
+                                                Padding="0"
+                                                CornerRadius="7"
+                                                Click="OnCyclePreviewCardPositionClicked"
+                                                ToolTipService.ToolTip="{x:Bind ViewModel.Loc.FlightMapTooltipMoveCard, Mode=OneWay}">
+                                            <ic:VaultIcon Symbol="SwitchPosition" FontSize="11" />
                                         </Button>
 
                                         <Button x:Name="CloseClusterPinnedBtn"

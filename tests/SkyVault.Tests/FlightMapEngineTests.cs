@@ -242,4 +242,114 @@ public sealed class FlightMapEngineTests
         Assert.Equal("Peta Penerbangan", idLoc.NavFlightMap);
         Assert.Equal("Flight Map", enLoc.NavFlightMap);
     }
+
+    [Fact]
+    public void ComputeTrajectoryAwarePopoverPlacement_MovesCardAwayFromEastwardAndWestwardFlightPaths()
+    {
+        // Drone takes off at center (600, 400) and flies East to (960, 400) -> card must NOT sit on the right over the path!
+        var eastwardPath = new List<(double X, double Y)>();
+        for (int i = 0; i <= 20; i++)
+        {
+            eastwardPath.Add((600.0 + (i * 18.0), 400.0));
+        }
+
+        var eastPlacement = FlightMapEngine.ComputeTrajectoryAwarePopoverPlacement(
+            anchorX: 600, anchorY: 400,
+            trajectoryScreenPoints: eastwardPath,
+            cardWidth: 334, cardHeight: 340,
+            viewportWidth: 1200, viewportHeight: 800);
+
+        Assert.False(eastPlacement.HasTrajectoryOverlap);
+        Assert.True(eastPlacement.PlacedOnLeft);
+        Assert.True(eastPlacement.Left + 334 <= 600);
+
+        // Drone takes off at (600, 400) and flies West to (220, 400) -> card must sit on the right, clear of the path!
+        var westwardPath = new List<(double X, double Y)>();
+        for (int i = 0; i <= 20; i++)
+        {
+            westwardPath.Add((600.0 - (i * 19.0), 400.0));
+        }
+
+        var westPlacement = FlightMapEngine.ComputeTrajectoryAwarePopoverPlacement(
+            anchorX: 600, anchorY: 400,
+            trajectoryScreenPoints: westwardPath,
+            cardWidth: 334, cardHeight: 340,
+            viewportWidth: 1200, viewportHeight: 800);
+
+        Assert.False(westPlacement.HasTrajectoryOverlap);
+        Assert.False(westPlacement.PlacedOnLeft);
+        Assert.True(westPlacement.Left >= 600);
+    }
+
+    [Fact]
+    public void ComputeTrajectoryFitWithCardClearance_PositionsTrajectoryInOpenHalfOppositeCard()
+    {
+        const string srt = """
+            1
+            00:00:00,000 --> 00:00:01,000
+            [latitude: -8.848000] [longitude: 115.160000] [rel_alt: 15.0]
+
+            2
+            00:00:10,000 --> 00:00:11,000
+            [latitude: -8.845000] [longitude: 115.164000] [rel_alt: 55.0]
+            """;
+
+        var trajectory = TelemetryTrajectoryBuilder.Build(new SrtTelemetryParser().ParseContent(srt));
+        double vw = 1200.0;
+        double vh = 800.0;
+        double cardW = 334.0;
+
+        // Card reserved on left [16..350] -> projected trajectory must sit strictly to the right of the card!
+        var fitLeftCard = FlightMapEngine.ComputeTrajectoryFitWithCardClearance(
+            trajectory, vw, vh, cardW, reserveCardOnLeft: true);
+
+        foreach (var pt in trajectory.Points)
+        {
+            var (px, _) = TelemetryTrajectoryBuilder.ProjectToViewport(
+                pt.Latitude, pt.Longitude, fitLeftCard.CenterLatitude, fitLeftCard.CenterLongitude, fitLeftCard.Zoom, vw, vh);
+            Assert.True(px > cardW + 16.0, $"Expected trajectory point ({px:F1}) clear of left card ({cardW + 16.0:F1})");
+        }
+
+        // Card reserved on right [850..1184] -> projected trajectory must sit strictly to the left of the card!
+        var fitRightCard = FlightMapEngine.ComputeTrajectoryFitWithCardClearance(
+            trajectory, vw, vh, cardW, reserveCardOnLeft: false);
+
+        foreach (var pt in trajectory.Points)
+        {
+            var (px, _) = TelemetryTrajectoryBuilder.ProjectToViewport(
+                pt.Latitude, pt.Longitude, fitRightCard.CenterLatitude, fitRightCard.CenterLongitude, fitRightCard.Zoom, vw, vh);
+            Assert.True(px < vw - cardW - 16.0, $"Expected trajectory point ({px:F1}) clear of right card ({vw - cardW - 16.0:F1})");
+        }
+    }
+
+    [Fact]
+    public void IsValidRasterTileBytes_AcceptsSmall103ByteOsmOceanPngAndRejectsHtmlErrors()
+    {
+        // Real OpenStreetMap uniform-ocean 256x256 PNG tiles are only ~103 bytes
+        byte[] smallOceanPng = new byte[103];
+        smallOceanPng[0] = 0x89;
+        smallOceanPng[1] = 0x50;
+        smallOceanPng[2] = 0x4E;
+        smallOceanPng[3] = 0x47;
+        smallOceanPng[4] = 0x0D;
+        smallOceanPng[5] = 0x0A;
+        smallOceanPng[6] = 0x1A;
+        smallOceanPng[7] = 0x0A;
+        Assert.True(FlightMapEngine.IsValidRasterTileBytes(smallOceanPng));
+
+        // Valid JPEG tile
+        byte[] jpeg = new byte[512];
+        jpeg[0] = 0xFF;
+        jpeg[1] = 0xD8;
+        jpeg[2] = 0xFF;
+        Assert.True(FlightMapEngine.IsValidRasterTileBytes(jpeg));
+
+        // Reject HTML error page even if >128 bytes
+        byte[] htmlError = System.Text.Encoding.UTF8.GetBytes(
+            "<html><head><title>429 Too Many Requests</title></head><body>Rate limit exceeded. Please try again later. Padding text to exceed 128 bytes cleanly.</body></html>");
+        Assert.False(FlightMapEngine.IsValidRasterTileBytes(htmlError));
+
+        // Reject tiny/corrupt buffer
+        Assert.False(FlightMapEngine.IsValidRasterTileBytes(new byte[16]));
+    }
 }

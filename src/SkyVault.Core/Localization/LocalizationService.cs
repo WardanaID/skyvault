@@ -642,7 +642,8 @@ public sealed class LocalizationService : ObservableObject
         ["FlightMapUnknownLocation"] = ("Lokasi Penerbangan", "Flight Location"),
         ["FlightMapReplayPathTip"] = ("Putar ulang animasi lintasan", "Replay flight path animation"),
         ["FlightMapOpenMediaTip"] = ("Klik untuk memutar footage", "Click to play footage"),
-        ["FlightMapHoverRowHint"] = ("Arahkan ke klip untuk menyorot lintasan, klik untuk memutar", "Hover a clip to spotlight its path, click to play")
+        ["FlightMapHoverRowHint"] = ("Arahkan ke klip untuk menyorot lintasan, klik untuk memutar", "Hover a clip to spotlight its path, click to play"),
+        ["FlightMapTooltipMoveCard"] = ("Pindahkan posisi jendela footage agar tidak menutupi lintasan (atau geser kartu)", "Switch footage card position to clear flight path (or drag card)")
     };
 
     public static IReadOnlyCollection<string> RegisteredKeys => Translations.Keys;
@@ -892,4 +893,5 @@ public sealed class LocalizationService : ObservableObject
     public string FlightMapReplayPathTip => this["FlightMapReplayPathTip"];
     public string FlightMapOpenMediaTip => this["FlightMapOpenMediaTip"];
     public string FlightMapHoverRowHint => this["FlightMapHoverRowHint"];
+    public string FlightMapTooltipMoveCard => this["FlightMapTooltipMoveCard"];
 }

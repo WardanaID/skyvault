@@ -57,7 +57,18 @@ public sealed class AnimatedTrajectorySample
 public readonly record struct PopoverPlacement(
     double Left,
     double Top,
-    bool PlacedOnLeft);
+    bool PlacedOnLeft,
+    bool HasTrajectoryOverlap = false);
+
+public readonly record struct ScreenRect(
+    double Left,
+    double Top,
+    double Width,
+    double Height)
+{
+    public double Right => Left + Width;
+    public double Bottom => Top + Height;
+}
 
 /// <summary>
 /// Pure geospatial clustering, camera framing, trajectory simplification, smooth animation sampling,
@@ -67,6 +78,44 @@ public static class FlightMapEngine
 {
     public const double FlightMapMinZoom = 2.0;
     public const double FlightMapMaxZoom = 19.5;
+
+    /// <summary>
+    /// Validates raster slippy-map tile payloads (PNG, JPEG, GIF, WebP).
+    /// Note: Valid 256x256 uniform ocean/land PNG tiles from OpenStreetMap can be as small as ~70–103 bytes,
+    /// so validation checks genuine raster image signatures rather than an arbitrary large byte-length cutoff.
+    /// </summary>
+    public static bool IsValidRasterTileBytes(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 48) return false;
+
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+            bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+        {
+            return true;
+        }
+
+        // JPEG: FF D8 FF
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+        {
+            return true;
+        }
+
+        // WebP: RIFF....WEBP
+        if (bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F' &&
+            bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+        {
+            return true;
+        }
+
+        // GIF87a / GIF89a
+        if (bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'8')
+        {
+            return true;
+        }
+
+        return false;
+    }
 
     public static List<UnifiedFootageItem> FilterMappedItems(
         IEnumerable<UnifiedFootageItem>? catalog,
@@ -626,7 +675,204 @@ public static class FlightMapEngine
         double idealTop = anchorY - (cardHeight * 0.42);
         double top = Math.Clamp(idealTop, topSafeMargin, maxTop);
 
-        return new PopoverPlacement(left, top, placeLeft);
+        return new PopoverPlacement(left, top, placeLeft, HasTrajectoryOverlap: false);
+    }
+
+    /// <summary>
+    /// Evaluates candidate positions around the flight trajectory and safe viewport edges,
+    /// selecting the placement that minimizes (ideally eliminates) overlap with the flight path
+    /// and takeoff pin while staying strictly inside safe HUD margins.
+    /// </summary>
+    public static PopoverPlacement ComputeTrajectoryAwarePopoverPlacement(
+        double anchorX,
+        double anchorY,
+        IReadOnlyList<(double X, double Y)>? trajectoryScreenPoints,
+        double cardWidth,
+        double cardHeight,
+        double viewportWidth,
+        double viewportHeight,
+        double topSafeMargin = 72.0,
+        double bottomSafeMargin = 60.0,
+        double leftSafeMargin = 16.0,
+        double rightSafeMargin = 16.0,
+        double gapPx = 22.0)
+    {
+        if (trajectoryScreenPoints is null || trajectoryScreenPoints.Count < 2)
+        {
+            double usableRightW = Math.Max(cardWidth + leftSafeMargin + 8.0, viewportWidth - Math.Max(0.0, rightSafeMargin - leftSafeMargin));
+            return ComputePopoverPlacement(
+                anchorX, anchorY, cardWidth, cardHeight,
+                usableRightW, viewportHeight,
+                topSafeMargin, bottomSafeMargin, leftSafeMargin, gapPx);
+        }
+
+        double minLeft = leftSafeMargin;
+        double maxLeft = Math.Max(minLeft, viewportWidth - rightSafeMargin - cardWidth);
+        double minTop = topSafeMargin;
+        double maxTop = Math.Max(minTop, viewportHeight - bottomSafeMargin - cardHeight);
+
+        double trajMinX = anchorX;
+        double trajMaxX = anchorX;
+        double trajMinY = anchorY;
+        double trajMaxY = anchorY;
+
+        for (int i = 0; i < trajectoryScreenPoints.Count; i++)
+        {
+            var (px, py) = trajectoryScreenPoints[i];
+            if (px < trajMinX) trajMinX = px;
+            if (px > trajMaxX) trajMaxX = px;
+            if (py < trajMinY) trajMinY = py;
+            if (py > trajMaxY) trajMaxY = py;
+        }
+
+        // Clamp trajectory bbox to viewport when computing nearby anchors so off-screen tails don't push candidates absurdly far
+        double visMinX = Math.Clamp(trajMinX, minLeft, viewportWidth - rightSafeMargin);
+        double visMaxX = Math.Clamp(trajMaxX, minLeft, viewportWidth - rightSafeMargin);
+        double visMinY = Math.Clamp(trajMinY, minTop, viewportHeight - bottomSafeMargin);
+        double visMaxY = Math.Clamp(trajMaxY, minTop, viewportHeight - bottomSafeMargin);
+        double trajCenterX = (visMinX + visMaxX) * 0.5;
+        double trajCenterY = (visMinY + visMaxY) * 0.5;
+
+        var trajBBox = new ScreenRect(
+            visMinX - 10.0,
+            visMinY - 10.0,
+            Math.Max(20.0, (visMaxX - visMinX) + 20.0),
+            Math.Max(20.0, (visMaxY - visMinY) + 20.0));
+
+        // Build diverse candidate slots: 4 sides around trajectory, 2 sides around takeoff anchor, and 4 safe viewport corners
+        var candidates = new (double Left, double Top)[]
+        {
+            // Right / Left of trajectory bounding box
+            (visMaxX + gapPx, trajCenterY - (cardHeight * 0.5)),
+            (visMinX - gapPx - cardWidth, trajCenterY - (cardHeight * 0.5)),
+            // Above / Below trajectory bounding box
+            (trajCenterX - (cardWidth * 0.5), visMinY - gapPx - cardHeight),
+            (trajCenterX - (cardWidth * 0.5), visMaxY + gapPx),
+            // Right / Left of anchor at top or bottom of trajectory (great for diagonal paths!)
+            (anchorX + gapPx, visMinY - gapPx - cardHeight),
+            (anchorX - gapPx - cardWidth, visMinY - gapPx - cardHeight),
+            (anchorX + gapPx, visMaxY + gapPx),
+            (anchorX - gapPx - cardWidth, visMaxY + gapPx),
+            // Safe docked viewport corners (left-top, left-bottom, right-top, right-bottom)
+            (minLeft, minTop),
+            (minLeft, maxTop),
+            (maxLeft, minTop),
+            (maxLeft, maxTop)
+        };
+
+        // Subsample up to 96 points along trajectory for ultra-fast exact polyline hit scoring
+        int stride = Math.Max(1, trajectoryScreenPoints.Count / 96);
+
+        double bestScore = double.MaxValue;
+        double bestLeft = minLeft;
+        double bestTop = minTop;
+        bool bestHasOverlap = true;
+
+        foreach (var raw in candidates)
+        {
+            double cLeft = Math.Clamp(raw.Left, minLeft, maxLeft);
+            double cTop = Math.Clamp(raw.Top, minTop, maxTop);
+            var paddedCard = new ScreenRect(cLeft - 10.0, cTop - 10.0, cardWidth + 20.0, cardHeight + 20.0);
+
+            int hitPoints = 0;
+            int sampledCount = 0;
+            for (int i = 0; i < trajectoryScreenPoints.Count; i += stride)
+            {
+                var (px, py) = trajectoryScreenPoints[i];
+                sampledCount++;
+                if (px >= paddedCard.Left && px <= paddedCard.Right &&
+                    py >= paddedCard.Top && py <= paddedCard.Bottom)
+                {
+                    hitPoints++;
+                }
+            }
+
+            // Also always check final endpoint
+            var lastPt = trajectoryScreenPoints[^1];
+            if (lastPt.X >= paddedCard.Left && lastPt.X <= paddedCard.Right &&
+                lastPt.Y >= paddedCard.Top && lastPt.Y <= paddedCard.Bottom)
+            {
+                hitPoints += 2;
+            }
+
+            bool coversAnchor = anchorX >= paddedCard.Left && anchorX <= paddedCard.Right &&
+                                anchorY >= paddedCard.Top && anchorY <= paddedCard.Bottom;
+
+            double bboxOverlapArea = ComputeIntersectionArea(paddedCard, trajBBox);
+            double cardCenterX = cLeft + (cardWidth * 0.5);
+            double cardCenterY = cTop + (cardHeight * 0.5);
+            double distToAnchor = Math.Sqrt(
+                ((cardCenterX - anchorX) * (cardCenterX - anchorX)) +
+                ((cardCenterY - anchorY) * (cardCenterY - anchorY)));
+
+            // Strongly prioritize zero polyline hits & zero anchor occlusion, then minimal bbox overlap, then proximity
+            double score = (hitPoints * 50_000.0)
+                         + (coversAnchor ? 120_000.0 : 0.0)
+                         + (bboxOverlapArea * 1.2)
+                         + (distToAnchor * 0.35);
+
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestLeft = cLeft;
+                bestTop = cTop;
+                bestHasOverlap = hitPoints > 0 || coversAnchor;
+            }
+        }
+
+        bool placedOnLeft = (bestLeft + (cardWidth * 0.5)) < anchorX;
+        return new PopoverPlacement(bestLeft, bestTop, placedOnLeft, bestHasOverlap);
+    }
+
+    /// <summary>
+    /// Computes an ideal camera target that frames a trajectory cleanly inside the unobstructed portion
+    /// of the map viewport beside a docked footage preview card (used when clicking/pinning a flight).
+    /// </summary>
+    public static FlightMapCameraTarget ComputeTrajectoryFitWithCardClearance(
+        DroneTrajectorySummary trajectory,
+        double viewportWidth,
+        double viewportHeight,
+        double cardWidth,
+        bool reserveCardOnLeft,
+        double paddingPx = 86.0)
+    {
+        if (!trajectory.HasValidCoordinates || viewportWidth <= 100 || viewportHeight <= 100)
+        {
+            return ComputeTrajectoryFit(trajectory, viewportWidth, viewportHeight, paddingPx);
+        }
+
+        double reservedPx = Math.Min(cardWidth + 32.0, viewportWidth * 0.42);
+        double openWidth = Math.Max(180.0, viewportWidth - reservedPx);
+
+        var baseFit = ComputeBoundsFit(
+            [
+                (trajectory.MinLatitude, trajectory.MinLongitude),
+                (trajectory.MaxLatitude, trajectory.MaxLongitude)
+            ],
+            openWidth,
+            viewportHeight,
+            paddingPx: paddingPx,
+            defaultSinglePointZoom: 16.8,
+            minZoom: FlightMapMinZoom,
+            maxZoom: 18.0);
+
+        // Shift camera center horizontally so the trajectory lands in the middle of the open half, opposite the card
+        double worldPx = 256.0 * Math.Pow(2.0, baseFit.Zoom);
+        double shiftPx = reserveCardOnLeft ? -(reservedPx * 0.5) : (reservedPx * 0.5);
+        var (nx, ny) = TelemetryTrajectoryBuilder.LatLonToNormalizedMercator(baseFit.CenterLatitude, baseFit.CenterLongitude);
+        double shiftedNx = nx + (shiftPx / worldPx);
+        var (shiftedLat, shiftedLon) = TelemetryTrajectoryBuilder.NormalizedMercatorToLatLon(shiftedNx, ny);
+
+        return new FlightMapCameraTarget(shiftedLat, shiftedLon, baseFit.Zoom);
+    }
+
+    private static double ComputeIntersectionArea(ScreenRect a, ScreenRect b)
+    {
+        double xOverlap = Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left);
+        if (xOverlap <= 0) return 0.0;
+        double yOverlap = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+        if (yOverlap <= 0) return 0.0;
+        return xOverlap * yOverlap;
     }
 
     private static AnimatedTrajectorySample BuildInterpolatedSample(

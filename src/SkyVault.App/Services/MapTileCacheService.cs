@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SkyVault.Core.Services;
 using Windows.Storage.Streams;
 
 namespace SkyVault.App.Services;
@@ -21,11 +22,11 @@ public sealed class MapTileCacheService
     public static MapTileCacheService Shared { get; } = new();
 
     private const string UserAgentHeader = "SkyVault-DroneFootageSync/1.0 (Windows x64)";
-    private const int MaxMemoryTiles = 420;
+    private const int MaxMemoryTiles = 180;
     private const long FailureCooldownMs = 20_000;
 
     private readonly HttpClient _http;
-    private readonly SemaphoreSlim _downloadLimiter = new(6, 6);
+    private readonly SemaphoreSlim _downloadLimiter = new(4, 4);
     private readonly string _diskCacheRoot;
     private readonly ConcurrentDictionary<string, byte[]> _memoryTiles = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _memoryOrder = new();
@@ -45,7 +46,7 @@ public sealed class MapTileCacheService
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             ConnectTimeout = TimeSpan.FromSeconds(6),
-            MaxConnectionsPerServer = 6
+            MaxConnectionsPerServer = 4
         };
 
         _http = new HttpClient(handler)
@@ -93,10 +94,10 @@ public sealed class MapTileCacheService
             try
             {
                 var info = new FileInfo(diskPath);
-                if (info.Length > 128 && (DateTime.UtcNow - info.LastWriteTimeUtc).TotalDays < 45)
+                if (info.Length >= 48 && (DateTime.UtcNow - info.LastWriteTimeUtc).TotalDays < 45)
                 {
                     byte[] diskBytes = await File.ReadAllBytesAsync(diskPath, ct).ConfigureAwait(false);
-                    if (diskBytes.Length > 128)
+                    if (FlightMapEngine.IsValidRasterTileBytes(diskBytes))
                     {
                         StoreInMemory(key, diskBytes);
                         return diskBytes;
@@ -128,7 +129,7 @@ public sealed class MapTileCacheService
 
     public static async Task<BitmapImage?> DecodeTileBitmapOnUiAsync(byte[]? bytes)
     {
-        if (bytes is null || bytes.Length <= 128) return null;
+        if (bytes is null || !FlightMapEngine.IsValidRasterTileBytes(bytes)) return null;
 
         try
         {
@@ -136,7 +137,11 @@ public sealed class MapTileCacheService
             await stream.WriteAsync(bytes.AsBuffer());
             stream.Seek(0);
 
-            var bitmap = new BitmapImage();
+            var bitmap = new BitmapImage
+            {
+                DecodePixelWidth = 256,
+                DecodePixelHeight = 256
+            };
             await bitmap.SetSourceAsync(stream);
             return bitmap;
         }
@@ -178,7 +183,7 @@ public sealed class MapTileCacheService
             }
 
             byte[] bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-            if (bytes.Length <= 128)
+            if (!FlightMapEngine.IsValidRasterTileBytes(bytes))
             {
                 _recentFailures[key] = Environment.TickCount64;
                 return null;
