@@ -139,6 +139,181 @@ public sealed class FreeUpSpaceAndDriveTests : IDisposable
     }
 
     [Fact]
+    public async Task FreeUpSpace_MarshalsObservableModelUpdatesViaUiDispatcher_AndSkipsLockedFilesGracefully()
+    {
+        await _db.InitializeAsync();
+        var cleanup = new StagingAndCleanupService(_db);
+
+        string lockedMp4 = Path.Combine(_tempDir, "DJI_LOCKED.MP4");
+        string cleanMp4 = Path.Combine(_tempDir, "DJI_CLEAN_ASYNC.MP4");
+        byte[] lockedBytes = Encoding.UTF8.GetBytes("LOCKED_BY_PLAYER_CONTENT");
+        byte[] cleanBytes = Encoding.UTF8.GetBytes("VERIFIED_CLEAN_ASYNC_CONTENT");
+        await File.WriteAllBytesAsync(lockedMp4, lockedBytes);
+        await File.WriteAllBytesAsync(cleanMp4, cleanBytes);
+        string lockedMd5 = await StreamingHashService.ComputeFileMd5Async(lockedMp4);
+        string cleanMd5 = await StreamingHashService.ComputeFileMd5Async(cleanMp4);
+
+        var lockedItem = new UnifiedFootageItem
+        {
+            FileName = "DJI_LOCKED.MP4",
+            SizeBytes = lockedBytes.Length,
+            Md5Checksum = lockedMd5,
+            CloudMd5Checksum = lockedMd5,
+            LocalFilePath = lockedMp4,
+            CloudFileId = "1RealGoogleDriveFileIdLocked",
+            CloudAccountId = "acc_1",
+            CloudAccountEmail = "warda@gmail.com",
+            SyncStatus = FootageSyncStatus.SyncedBoth
+        };
+
+        var cleanItem = new UnifiedFootageItem
+        {
+            FileName = "DJI_CLEAN_ASYNC.MP4",
+            SizeBytes = cleanBytes.Length,
+            Md5Checksum = cleanMd5,
+            CloudMd5Checksum = cleanMd5,
+            LocalFilePath = cleanMp4,
+            CloudFileId = "1RealGoogleDriveFileIdClean",
+            CloudAccountId = "acc_1",
+            CloudAccountEmail = "warda@gmail.com",
+            SyncStatus = FootageSyncStatus.SyncedBoth
+        };
+
+        bool insideUiDispatch = false;
+        int dispatchCalls = 0;
+        int offDispatcherPropertyChanges = 0;
+        int onDispatcherPropertyChanges = 0;
+
+        cleanItem.PropertyChanged += (_, _) =>
+        {
+            if (insideUiDispatch) onDispatcherPropertyChanges++;
+            else offDispatcherPropertyChanges++;
+        };
+
+        var plan = cleanup.BuildFreeUpSpacePlan(_tempDir, [lockedItem, cleanItem]);
+        Assert.Equal(2, plan.VerifiedCandidates.Count);
+
+        using (new FileStream(lockedMp4, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var (deleted, freedBytes, skipped) = await cleanup.ExecuteFreeUpSpaceAsync(
+                plan,
+                liveVerifier: async (_, _, _, _, _) =>
+                {
+                    await Task.Run(() => Thread.Sleep(5)).ConfigureAwait(false);
+                    return true;
+                },
+                dispatchToUi: action =>
+                {
+                    dispatchCalls++;
+                    insideUiDispatch = true;
+                    try
+                    {
+                        action();
+                    }
+                    finally
+                    {
+                        insideUiDispatch = false;
+                    }
+                });
+
+            Assert.Equal(1, deleted);
+            Assert.Equal(1, skipped);
+            Assert.Equal(cleanBytes.Length, freedBytes);
+        }
+
+        Assert.Equal(1, dispatchCalls);
+        Assert.Equal(0, offDispatcherPropertyChanges);
+        Assert.True(onDispatcherPropertyChanges > 0);
+        Assert.False(File.Exists(cleanMp4));
+        Assert.Null(cleanItem.LocalFilePath);
+        Assert.Equal(FootageSyncStatus.CloudOnly, cleanItem.SyncStatus);
+
+        // Locked file must remain untouched and keep SyncedBoth status
+        Assert.True(File.Exists(lockedMp4));
+        Assert.Equal(lockedMp4, lockedItem.LocalFilePath);
+        Assert.Equal(FootageSyncStatus.SyncedBoth, lockedItem.SyncStatus);
+    }
+
+    [Fact]
+    public async Task FreeUpSpace_FallsBackToCapturedSynchronizationContext_WhenDispatchCallbackIsOmitted()
+    {
+        await _db.InitializeAsync();
+        var cleanup = new StagingAndCleanupService(_db);
+
+        string mp4 = Path.Combine(_tempDir, "DJI_SYNCCONTEXT.MP4");
+        byte[] content = Encoding.UTF8.GetBytes("SYNCCONTEXT_MARSHAL_TEST");
+        await File.WriteAllBytesAsync(mp4, content);
+        string md5 = await StreamingHashService.ComputeFileMd5Async(mp4);
+
+        var item = new UnifiedFootageItem
+        {
+            FileName = "DJI_SYNCCONTEXT.MP4",
+            SizeBytes = content.Length,
+            Md5Checksum = md5,
+            CloudMd5Checksum = md5,
+            LocalFilePath = mp4,
+            CloudFileId = "1RealGoogleDriveFileIdSyncCtx",
+            CloudAccountId = "acc_1",
+            CloudAccountEmail = "warda@gmail.com",
+            SyncStatus = FootageSyncStatus.SyncedBoth
+        };
+
+        var plan = cleanup.BuildFreeUpSpacePlan(_tempDir, [item]);
+        var spySyncContext = new SpySynchronizationContext();
+        int offContextPropChanges = 0;
+        item.PropertyChanged += (_, _) =>
+        {
+            if (!ReferenceEquals(SynchronizationContext.Current, spySyncContext))
+            {
+                offContextPropChanges++;
+            }
+        };
+
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(spySyncContext);
+        try
+        {
+            var (deleted, _, skipped) = await cleanup.ExecuteFreeUpSpaceAsync(
+                plan,
+                liveVerifier: (_, _, _, _, _) => Task.Run(() => true));
+
+            Assert.Equal(1, deleted);
+            Assert.Equal(0, skipped);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        Assert.True(spySyncContext.PostCount > 0);
+        Assert.Equal(0, offContextPropChanges);
+        Assert.Equal(FootageSyncStatus.CloudOnly, item.SyncStatus);
+    }
+
+    private sealed class SpySynchronizationContext : SynchronizationContext
+    {
+        public int PostCount { get; private set; }
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            PostCount++;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var prev = Current;
+                SetSynchronizationContext(this);
+                try
+                {
+                    d(state);
+                }
+                finally
+                {
+                    SetSynchronizationContext(prev);
+                }
+            });
+        }
+    }
+
+    [Fact]
     public async Task DriveFolderBuilder_And_ThrottledStream_PreserveIntegrity()
     {
         var (year, dateWithSession) = GoogleDriveSyncService.BuildTargetSubfolderSegments(

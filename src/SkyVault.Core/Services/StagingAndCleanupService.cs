@@ -383,11 +383,13 @@ public sealed class StagingAndCleanupService
         FreeUpSpacePlan plan,
         Func<string, string, long, string, CancellationToken, Task<bool>> liveVerifier,
         IProgress<(int Current, int Total, string FileName)>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<Action>? dispatchToUi = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(liveVerifier);
 
+        SynchronizationContext? callerSyncContext = SynchronizationContext.Current;
         int deletedClips = 0;
         long freedBytes = 0;
         int skipped = 0;
@@ -463,35 +465,122 @@ public sealed class StagingAndCleanupService
                 continue;
             }
 
-            if (File.Exists(candidate.PrimaryPath))
+            if (!File.Exists(candidate.PrimaryPath))
+            {
+                skipped++;
+                continue;
+            }
+
+            try
             {
                 File.Delete(candidate.PrimaryPath);
                 freedBytes += candidate.PrimaryBytes;
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppDiagnosticsLogger.LogWarning(
+                    "FreeUpSpace",
+                    $"File lokal sedang digunakan/terkunci ({ex.Message}) — dilewati.",
+                    candidate.Item.FileName);
+                skipped++;
+                continue;
+            }
 
+            bool clearProxy = true;
             if (!string.IsNullOrWhiteSpace(candidate.ProxyPath) && File.Exists(candidate.ProxyPath))
             {
-                File.Delete(candidate.ProxyPath);
-                freedBytes += candidate.ProxyBytes;
+                try
+                {
+                    File.Delete(candidate.ProxyPath);
+                    freedBytes += candidate.ProxyBytes;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    clearProxy = false;
+                    AppDiagnosticsLogger.LogWarning(
+                        "FreeUpSpace",
+                        $"File proxy lokal sedang digunakan/terkunci ({ex.Message}) — tetap dibiarkan.",
+                        Path.GetFileName(candidate.ProxyPath));
+                }
             }
 
-            if (!string.IsNullOrWhiteSpace(candidate.SrtPath) && File.Exists(candidate.SrtPath))
+            bool clearSrt = false;
+            if (!string.IsNullOrWhiteSpace(candidate.SrtPath))
             {
-                File.Delete(candidate.SrtPath);
-                freedBytes += candidate.SrtBytes;
+                if (File.Exists(candidate.SrtPath))
+                {
+                    try
+                    {
+                        File.Delete(candidate.SrtPath);
+                        freedBytes += candidate.SrtBytes;
+                        clearSrt = true;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        AppDiagnosticsLogger.LogWarning(
+                            "FreeUpSpace",
+                            $"File telemetri .SRT lokal sedang digunakan/terkunci ({ex.Message}) — tetap dibiarkan.",
+                            Path.GetFileName(candidate.SrtPath));
+                    }
+                }
+                else
+                {
+                    clearSrt = true;
+                }
             }
 
-            candidate.Item.LocalFilePath = null;
-            candidate.Item.LocalProxyPath = null;
-            if (candidate.SrtPath is not null)
+            var item = candidate.Item;
+            void ApplyDeletedStateToModel()
             {
-                candidate.Item.LocalSrtPath = null;
+                item.LocalFilePath = null;
+                if (clearProxy)
+                {
+                    item.LocalProxyPath = null;
+                }
+                if (clearSrt)
+                {
+                    item.LocalSrtPath = null;
+                }
+                item.SyncStatus = FootageSyncStatus.CloudOnly;
             }
-            candidate.Item.SyncStatus = FootageSyncStatus.CloudOnly;
+
+            // Observable UnifiedFootageItem instances are bound via WinUI {x:Bind Mode=OneWay}.
+            // Never mutate their observable properties on a ThreadPool continuation after ConfigureAwait(false).
+            if (dispatchToUi is not null)
+            {
+                dispatchToUi(ApplyDeletedStateToModel);
+            }
+            else if (callerSyncContext is not null && !ReferenceEquals(SynchronizationContext.Current, callerSyncContext))
+            {
+                await InvokeOnSyncContextAsync(callerSyncContext, ApplyDeletedStateToModel).ConfigureAwait(false);
+            }
+            else
+            {
+                ApplyDeletedStateToModel();
+            }
+
             deletedClips++;
         }
 
         return (deletedClips, freedBytes, skipped);
+    }
+
+    private static Task InvokeOnSyncContextAsync(SynchronizationContext context, Action action)
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Post(_ =>
+        {
+            try
+            {
+                action();
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }, null);
+        return tcs.Task;
     }
 
     private static async Task CopyFileWithProgressAsync(

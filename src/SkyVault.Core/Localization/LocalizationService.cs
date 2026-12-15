@@ -504,6 +504,7 @@ public sealed class LocalizationService : ObservableObject
         ["FreeUpCleaningProgressFormat"] = ("Membersihkan ({0}/{1}): {2}", "Cleaning ({0}/{1}): {2}"),
         ["FreeUpDoneToastFormat"] = ("Berhasil mengosongkan {0} ({1} klip aman dihapus dari kartu memori).", "Freed {0} ({1} verified safe clip(s) removed from memory card)."),
         ["FreeUpSkippedSuffixFormat"] = (" {0} file dilewati demi keamanan karena verifikasi server berubah.", " {0} file(s) skipped for safety because live server verification changed."),
+        ["FreeUpErrorToastFormat"] = ("Gagal menyelesaikan pembersihan memori: {0}", "Failed to finish freeing up memory card space: {0}"),
 
         // Dialogs: OAuthSetupWizardDialog
         ["OAuthDlgTitle"] = ("Panduan Login Google Drive (credentials.json)", "Google Drive Login Guide (credentials.json)"),

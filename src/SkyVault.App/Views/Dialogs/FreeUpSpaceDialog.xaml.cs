@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
+using SkyVault.Core.Services;
 
 namespace SkyVault.App.Views.Dialogs;
 
@@ -58,10 +59,11 @@ public sealed partial class FreeUpSpaceDialog : ContentDialog
                 DeleteStatusText.Text = loc.Format("FreeUpCleaningProgressFormat", p.Current, p.Total, p.FileName);
             });
 
-            var (deleted, freedBytes, skipped) = await _viewModel.StagingService.ExecuteFreeUpSpaceAsync(
+            var (deleted, freedBytes, skipped) = await Task.Run(() => _viewModel.StagingService.ExecuteFreeUpSpaceAsync(
                 _plan,
                 (accId, driveFileId, size, md5, ct) => _viewModel.VerifyCloudFileLiveDualProviderAsync(accId, driveFileId, size, md5, ct),
-                progress);
+                progress,
+                dispatchToUi: _viewModel.RunOnUi));
 
             await _viewModel.ScanAllSourcesAndRebuildTimelineAsync();
 
@@ -71,6 +73,18 @@ public sealed partial class FreeUpSpaceDialog : ContentDialog
                 msg += loc.Format("FreeUpSkippedSuffixFormat", skipped);
             }
             _viewModel.RaiseToast(msg);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLogger.LogError("FreeUpSpace", $"Gagal membersihkan memori: {ex.Message}", ex: ex);
+            try
+            {
+                await _viewModel.ScanAllSourcesAndRebuildTimelineAsync();
+            }
+            catch
+            {
+            }
+            _viewModel.RaiseToast(loc.Format("FreeUpErrorToastFormat", ex.Message));
         }
         finally
         {
