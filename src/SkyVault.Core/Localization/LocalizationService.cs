@@ -17,6 +17,7 @@ public sealed class LocalizationService : ObservableObject
         // Navigation & App Shell
         ["AppName"] = ("SkyVault", "SkyVault"),
         ["NavTimeline"] = ("Linimasa", "Timeline"),
+        ["NavFavorites"] = ("Favorit", "Favorites"),
         ["NavFlightMap"] = ("Peta Penerbangan", "Flight Map"),
         ["NavSources"] = ("Sumber & Kartu SD", "Sources & SD Cards"),
         ["NavTransfers"] = ("Antrean Sinkronisasi", "Sync Queue"),
@@ -24,7 +25,7 @@ public sealed class LocalizationService : ObservableObject
         ["NavAccounts"] = ("Akun Google Drive", "Google Drive Accounts"),
         ["NavSettings"] = ("Pengaturan", "Settings"),
 
-        ["SearchPlaceholder"] = ("Cari tanggal, lokasi, DJI_0042, atau akun...", "Search date, location, DJI_0042, or account..."),
+        ["SearchPlaceholder"] = ("Cari tanggal, lokasi, tag, DJI_0042, atau akun...", "Search date, location, tag, DJI_0042, or account..."),
         ["ActiveUploadTarget"] = ("TARGET UPLOAD AKTIF", "ACTIVE UPLOAD TARGET"),
         ["StagingBuffer"] = ("BUFFER STAGING PC", "PC STAGING BUFFER"),
         ["NoDriveAccountShort"] = ("Belum ada akun Drive", "No Drive account"),
@@ -151,6 +152,37 @@ public sealed class LocalizationService : ObservableObject
         ["ViewerMd5Header"] = ("Sidik Jari MD5 Checksum", "MD5 Checksum Fingerprint"),
         ["ViewerChecksumMatch"] = ("MD5 Checksum Cocok 100%", "100% MD5 Checksum Verified"),
         ["ViewerSafeInAccountFormat"] = ("Aman di {0}", "Backed up in {0}"),
+        ["ViewerStatusSynced"] = ("Tersinkron", "Synced"),
+        ["ViewerStatusSyncedTipFormat"] = ("Tersinkron di {0}", "Synced in {0}"),
+        ["ViewerFavoriteAdd"] = ("Tambahkan ke Favorit", "Add to Favorites"),
+        ["ViewerFavoriteActive"] = ("Difavoritkan", "Favorited"),
+        ["ViewerFavoriteRemoveTip"] = ("Hapus dari Favorit", "Remove from Favorites"),
+        ["ViewerTagsSectionHeader"] = ("Favorit & Tag", "Favorites & Tags"),
+        ["ViewerTagsLabel"] = ("Tag", "Tags"),
+        ["ViewerTagPlaceholder"] = ("Ketik tag custom atau pilih...", "Type custom tag or pick..."),
+        ["ViewerTagAddTooltip"] = ("Tambahkan tag", "Add tag"),
+        ["ViewerTagButtonTooltip"] = ("Kelola Tag Footage", "Manage Footage Tags"),
+        ["ViewerTagEmptyHint"] = ("Belum ada tag. Ketik tag custom atau pilih dari daftar.", "No tags yet. Type a custom tag or pick from suggestions."),
+        ["ViewerTagRemoveTooltip"] = ("Hapus tag", "Remove tag"),
+        ["ViewerTagFlyoutTitle"] = ("Tag Footage", "Footage Tags"),
+
+        // Favorites & Tags Page
+        ["FavoritesPageTitle"] = ("Favorit & Tag", "Favorites & Tags"),
+        ["FavoritesFilterAllLabeled"] = ("Semua Berlabel", "All Labeled"),
+        ["FavoritesFilterOnlyFavorites"] = ("Favorit", "Favorites"),
+        ["FavoritesFilterOnlyTagged"] = ("Dengan Tag", "Tagged"),
+        ["FavoritesAllTagsPill"] = ("Semua Tag", "All Tags"),
+        ["FavoritesStatsFormat"] = ("{0} footage berlabel  •  {1} favorit  •  {2} tag", "{0} labeled clips  •  {1} favorites  •  {2} tags"),
+        ["FavoritesEmptyTitle"] = ("Belum Ada Footage Favorit atau Bertag", "No Favorited or Tagged Footage Yet"),
+        ["FavoritesEmptyDesc"] = ("Buka footage di pemutar media lalu klik tombol Favorit atau tambahkan Tag di samping judul maupun pada sidebar detail footage.", "Open any footage in the media viewer and click the Favorite button or add Tags beside the title or in the details sidebar."),
+        ["FavoritesEmptyFilteredTitle"] = ("Tidak Ada Footage yang Cocok", "No Matching Footage"),
+        ["FavoritesEmptyFilteredDesc"] = ("Ubah filter label, tag, jenis media, atau kata kunci pencarian untuk melihat footage lainnya.", "Adjust the label filter, tag, media type, or search query to view other footage."),
+        ["FavoritesBtnOpenTimeline"] = ("Buka Linimasa", "Open Timeline"),
+        ["FavoritesBtnResetFilter"] = ("Reset Filter", "Reset Filters"),
+        ["ToastFavoriteAdded"] = ("Ditambahkan ke Favorit.", "Added to Favorites."),
+        ["ToastFavoriteRemoved"] = ("Dihapus dari Favorit.", "Removed from Favorites."),
+        ["ToastTagAddedFormat"] = ("Tag '{0}' ditambahkan.", "Tag '{0}' added."),
+        ["ToastTagRemovedFormat"] = ("Tag '{0}' dihapus.", "Tag '{0}' removed."),
         ["ViewerCapturedPrefix"] = ("Diambil", "Captured"),
         ["ViewerLocationPrefix"] = ("Lokasi", "Location"),
         ["ViewerNotOnSdStreamCloud"] = ("Tidak ada di kartu memori (Diputar langsung dari Cloud)", "Not on memory card (Streaming directly from Cloud)"),
@@ -411,6 +443,22 @@ public sealed class LocalizationService : ObservableObject
         ["ThemeDark"] = ("Gelap Sinematik (Mica)", "Cinematic Dark (Mica)"),
         ["ThemeLight"] = ("Terang (Light Mica)", "Light (Light Mica)"),
         ["ThemeSystem"] = ("Ikuti Sistem Windows", "Follow Windows System"),
+        ["SettingsDisplayScalingSection"] = ("Skala Tampilan & Ukuran Teks", "Display & Text Scaling"),
+        ["SettingsUiScaleTitle"] = ("Skala UI (Zoom Antarmuka)", "UI Scaling (Interface Zoom)"),
+        ["SettingsUiScaleDesc"] = ("Perkecil atau perbesar seluruh elemen antarmuka dengan langkah 25% (75% – 200%). Pintasan cepat: Ctrl + / Ctrl - / Ctrl 0.", "Scale all interface elements down or up in 25% steps (75% – 200%). Shortcuts: Ctrl + / Ctrl - / Ctrl 0."),
+        ["SettingsTextScaleTitle"] = ("Skala Ukuran Teks", "Text Size Scaling"),
+        ["SettingsTextScaleDesc"] = ("Perbesar atau perkecil ukuran teks di seluruh halaman, tombol, dan dialog secara terpisah dari skala UI (75% – 200%).", "Adjust text size across all pages, buttons, and dialogs independently from UI scaling (75% – 200%)."),
+        ["SettingsScaleResetBtn"] = ("Reset 100%", "Reset 100%"),
+        ["SettingsScaleDefaultLabel"] = ("100% (Default)", "100% (Default)"),
+        ["SettingsTextScalePreviewTitle"] = ("Pratinjau Ukuran Teks", "Text Size Preview"),
+        ["SettingsTextScalePreviewSample"] = ("SkyVault menampilkan galeri drone 4K60, metadata GPS, dan antrean sinkronisasi dengan jelas.", "SkyVault displays your 4K60 drone gallery, GPS metadata, and sync queue clearly."),
+        ["TooltipDecreaseUiScale"] = ("Perkecil Skala UI (-25%)", "Decrease UI Scale (-25%)"),
+        ["TooltipIncreaseUiScale"] = ("Perbesar Skala UI (+25%)", "Increase UI Scale (+25%)"),
+        ["TooltipDecreaseTextScale"] = ("Perkecil Ukuran Teks (-5%)", "Decrease Text Size (-5%)"),
+        ["TooltipIncreaseTextScale"] = ("Perbesar Ukuran Teks (+5%)", "Increase Text Size (+5%)"),
+        ["TooltipResetScaling"] = ("Kembalikan skala UI & ukuran teks ke 100%", "Reset UI & text scaling to 100%"),
+        ["ToastUiScaleChangedFormat"] = ("Skala UI diatur ke {0}%.", "UI Scale set to {0}%."),
+        ["ToastScaleReset"] = ("Skala UI dan ukuran teks dikembalikan ke 100%.", "UI and text scaling reset to 100%."),
         ["SettingsCloudQualityTitle"] = ("Kualitas Streaming Cloud Default", "Default Cloud Streaming Quality"),
         ["SettingsCloudQualityDesc"] = ("Otomatis mendeteksi kecepatan internet, atau pilih Hemat Data (-95% kuota) untuk jaringan lambat.", "Automatically detects internet speed, or choose Data Saver (-95% data) for slower networks."),
         ["QualityAuto"] = ("Otomatis (Adaptif Jaringan)", "Auto (Network Adaptive)"),
@@ -692,6 +740,7 @@ public sealed class LocalizationService : ObservableObject
 
     // Strongly-typed properties for WinUI 3 x:Bind compatibility
     public string NavTimeline => this["NavTimeline"];
+    public string NavFavorites => this["NavFavorites"];
     public string NavFlightMap => this["NavFlightMap"];
     public string NavSources => this["NavSources"];
     public string NavTransfers => this["NavTransfers"];
@@ -753,6 +802,30 @@ public sealed class LocalizationService : ObservableObject
     public string ViewerMediaInfoHeader => this["ViewerMediaInfoHeader"];
     public string ViewerStorageLocationHeader => this["ViewerStorageLocationHeader"];
     public string ViewerMd5Header => this["ViewerMd5Header"];
+    public string ViewerStatusSynced => this["ViewerStatusSynced"];
+    public string ViewerFavoriteAdd => this["ViewerFavoriteAdd"];
+    public string ViewerFavoriteActive => this["ViewerFavoriteActive"];
+    public string ViewerFavoriteRemoveTip => this["ViewerFavoriteRemoveTip"];
+    public string ViewerTagsSectionHeader => this["ViewerTagsSectionHeader"];
+    public string ViewerTagsLabel => this["ViewerTagsLabel"];
+    public string ViewerTagPlaceholder => this["ViewerTagPlaceholder"];
+    public string ViewerTagAddTooltip => this["ViewerTagAddTooltip"];
+    public string ViewerTagButtonTooltip => this["ViewerTagButtonTooltip"];
+    public string ViewerTagEmptyHint => this["ViewerTagEmptyHint"];
+    public string ViewerTagRemoveTooltip => this["ViewerTagRemoveTooltip"];
+    public string ViewerTagFlyoutTitle => this["ViewerTagFlyoutTitle"];
+
+    public string FavoritesPageTitle => this["FavoritesPageTitle"];
+    public string FavoritesFilterAllLabeled => this["FavoritesFilterAllLabeled"];
+    public string FavoritesFilterOnlyFavorites => this["FavoritesFilterOnlyFavorites"];
+    public string FavoritesFilterOnlyTagged => this["FavoritesFilterOnlyTagged"];
+    public string FavoritesAllTagsPill => this["FavoritesAllTagsPill"];
+    public string FavoritesEmptyTitle => this["FavoritesEmptyTitle"];
+    public string FavoritesEmptyDesc => this["FavoritesEmptyDesc"];
+    public string FavoritesEmptyFilteredTitle => this["FavoritesEmptyFilteredTitle"];
+    public string FavoritesEmptyFilteredDesc => this["FavoritesEmptyFilteredDesc"];
+    public string FavoritesBtnOpenTimeline => this["FavoritesBtnOpenTimeline"];
+    public string FavoritesBtnResetFilter => this["FavoritesBtnResetFilter"];
 
     public string SourcesHeader => this["SourcesHeader"];
     public string SourcesRescan => this["SourcesRescan"];
@@ -839,6 +912,20 @@ public sealed class LocalizationService : ObservableObject
     public string ThemeDark => this["ThemeDark"];
     public string ThemeLight => this["ThemeLight"];
     public string ThemeSystem => this["ThemeSystem"];
+    public string SettingsDisplayScalingSection => this["SettingsDisplayScalingSection"];
+    public string SettingsUiScaleTitle => this["SettingsUiScaleTitle"];
+    public string SettingsUiScaleDesc => this["SettingsUiScaleDesc"];
+    public string SettingsTextScaleTitle => this["SettingsTextScaleTitle"];
+    public string SettingsTextScaleDesc => this["SettingsTextScaleDesc"];
+    public string SettingsScaleResetBtn => this["SettingsScaleResetBtn"];
+    public string SettingsScaleDefaultLabel => this["SettingsScaleDefaultLabel"];
+    public string SettingsTextScalePreviewTitle => this["SettingsTextScalePreviewTitle"];
+    public string SettingsTextScalePreviewSample => this["SettingsTextScalePreviewSample"];
+    public string TooltipDecreaseUiScale => this["TooltipDecreaseUiScale"];
+    public string TooltipIncreaseUiScale => this["TooltipIncreaseUiScale"];
+    public string TooltipDecreaseTextScale => this["TooltipDecreaseTextScale"];
+    public string TooltipIncreaseTextScale => this["TooltipIncreaseTextScale"];
+    public string TooltipResetScaling => this["TooltipResetScaling"];
     public string SettingsCloudQualityTitle => this["SettingsCloudQualityTitle"];
     public string SettingsCloudQualityDesc => this["SettingsCloudQualityDesc"];
     public string QualityAuto => this["QualityAuto"];

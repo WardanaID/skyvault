@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SkyVault.App.Helpers;
+using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.App.Views.Dialogs;
 using WinRT.Interop;
@@ -45,6 +46,7 @@ public sealed partial class SourcesPage : Page
         string? driveRoot = (sender as Button)?.Tag as string;
         var plan = ViewModel.CreateFreeUpSpacePlan(driveRoot);
         var dialog = new FreeUpSpaceDialog(ViewModel, plan) { XamlRoot = XamlRoot };
+        UiScalingService.Instance.ApplyToDialog(dialog);
         await dialog.ShowAsync();
     }
 

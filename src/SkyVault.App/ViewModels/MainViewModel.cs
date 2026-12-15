@@ -43,6 +43,11 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _workerRunning;
     private CancellationTokenSource? _copyCts;
     private List<UnifiedFootageItem> _masterCatalog = [];
+    private readonly SemaphoreSlim _labelSaveLock = new(1, 1);
+    private readonly SemaphoreSlim _cloudLabelSyncLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _cloudLabelPushDebounce = new(StringComparer.Ordinal);
+    private List<TagSummaryItem> _persistedTagSummaries = [];
+    private bool _suppressFavoritesRebuild;
     private readonly ConcurrentDictionary<string, DroneTrajectorySummary> _flightTrajectoryCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Task<DroneTrajectorySummary>> _inflightTrajectoryLoads = new(StringComparer.OrdinalIgnoreCase);
 
@@ -52,6 +57,8 @@ public sealed partial class MainViewModel : ObservableObject
     private double _latestActiveSpeedBps;
 
     public ObservableCollection<DateTimelineGroup> TimelineGroups { get; } = [];
+    public ObservableCollection<DateTimelineGroup> FavoritesGroups { get; } = [];
+    public ObservableCollection<TagSummaryItem> CatalogTags { get; } = [];
     public ObservableCollection<RemovableDriveSummary> RemovableDrives { get; } = [];
     public ObservableCollection<WatchedFolderRecord> WatchedFolders { get; } = [];
     public ObservableCollection<GoogleAccountProfile> Accounts { get; } = [];
@@ -123,6 +130,33 @@ public sealed partial class MainViewModel : ObservableObject
     private double _cardWidth = 264;
 
     [ObservableProperty]
+    private double _timelineCardHeight = UiScalingPolicy.ComputeTimelineCardHeight(UiScalingPolicy.DefaultTextScalePercent);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UiScaleDisplayText))]
+    [NotifyPropertyChangedFor(nameof(CanDecreaseUiScale))]
+    [NotifyPropertyChangedFor(nameof(CanIncreaseUiScale))]
+    [NotifyPropertyChangedFor(nameof(IsDisplayScalingCustom))]
+    private int _uiScalePercent = UiScalingPolicy.DefaultUiScalePercent;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TextScaleDisplayText))]
+    [NotifyPropertyChangedFor(nameof(CanDecreaseTextScale))]
+    [NotifyPropertyChangedFor(nameof(CanIncreaseTextScale))]
+    [NotifyPropertyChangedFor(nameof(IsDisplayScalingCustom))]
+    private int _textScalePercent = UiScalingPolicy.DefaultTextScalePercent;
+
+    public string UiScaleDisplayText => $"{UiScalePercent}%";
+    public string TextScaleDisplayText => $"{TextScalePercent}%";
+    public bool CanDecreaseUiScale => UiScalingPolicy.CanDecreaseUiScale(UiScalePercent);
+    public bool CanIncreaseUiScale => UiScalingPolicy.CanIncreaseUiScale(UiScalePercent);
+    public bool CanDecreaseTextScale => UiScalingPolicy.CanDecreaseTextScale(TextScalePercent);
+    public bool CanIncreaseTextScale => UiScalingPolicy.CanIncreaseTextScale(TextScalePercent);
+    public bool IsDisplayScalingCustom =>
+        UiScalePercent != UiScalingPolicy.DefaultUiScalePercent ||
+        TextScalePercent != UiScalingPolicy.DefaultTextScalePercent;
+
+    [ObservableProperty]
     private string _sessionLabelInput = string.Empty;
 
     [ObservableProperty]
@@ -139,6 +173,46 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isEmptyTimeline = true;
+
+    [ObservableProperty]
+    private FavoritesFilterMode _favoritesFilter = FavoritesFilterMode.AllLabeled;
+
+    [ObservableProperty]
+    private MediaFilterMode _favoritesMediaFilter = MediaFilterMode.AllMedia;
+
+    [ObservableProperty]
+    private string? _selectedTagFilter;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnyLabeledFootage))]
+    [NotifyPropertyChangedFor(nameof(FavoritesEmptyLibraryVisibility))]
+    [NotifyPropertyChangedFor(nameof(FavoritesEmptyFilteredVisibility))]
+    private int _labeledFootageCount;
+
+    [ObservableProperty]
+    private int _favoritesOnlyCount;
+
+    [ObservableProperty]
+    private int _taggedOnlyCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCatalogTags))]
+    private int _distinctTagCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FavoritesListVisibility))]
+    [NotifyPropertyChangedFor(nameof(FavoritesEmptyLibraryVisibility))]
+    [NotifyPropertyChangedFor(nameof(FavoritesEmptyFilteredVisibility))]
+    private bool _isEmptyFavoritesView = true;
+
+    [ObservableProperty]
+    private string _favoritesStatsSummaryText = string.Empty;
+
+    public bool HasAnyLabeledFootage => LabeledFootageCount > 0;
+    public bool HasCatalogTags => DistinctTagCount > 0;
+    public Visibility FavoritesListVisibility => !IsEmptyFavoritesView ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FavoritesEmptyLibraryVisibility => (IsEmptyFavoritesView && LabeledFootageCount == 0) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FavoritesEmptyFilteredVisibility => (IsEmptyFavoritesView && LabeledFootageCount > 0) ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     private int _selectedCount;
@@ -332,6 +406,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public event EventHandler<string>? ToastMessageRaised;
     public event EventHandler? CatalogUpdated;
+    public event EventHandler? LabelsUpdated;
 
     public MainViewModel(DispatcherQueue dispatcher, SystemTrayService trayService)
     {
@@ -426,6 +501,261 @@ public sealed partial class MainViewModel : ObservableObject
     public List<UnifiedFootageItem> GetVisibleFlatItems()
     {
         return TimelineGroups.SelectMany(g => g.Items).ToList();
+    }
+
+    public List<UnifiedFootageItem> GetVisibleFavoritesFlatItems()
+    {
+        return FavoritesGroups.SelectMany(g => g.Items).ToList();
+    }
+
+    public List<TagSummaryItem> GetTagSuggestionsForItem(UnifiedFootageItem? item, string? query)
+    {
+        var combined = new List<TagSummaryItem>(CatalogTags.Count + _persistedTagSummaries.Count);
+        combined.AddRange(CatalogTags);
+        combined.AddRange(_persistedTagSummaries);
+        return FootageLabelEngine.BuildTagSuggestions(query, combined, item?.Tags ?? []);
+    }
+
+    public List<string> GetAllKnownTagNames()
+    {
+        var names = new List<string>(CatalogTags.Count + _persistedTagSummaries.Count);
+        foreach (var t in CatalogTags) names.Add(t.Name);
+        foreach (var t in _persistedTagSummaries) names.Add(t.Name);
+        return names;
+    }
+
+    public bool ToggleFavorite(UnifiedFootageItem item)
+    {
+        if (item is null) return false;
+        item.IsFavorite = !item.IsFavorite;
+        PersistItemLabelsAndRefreshUi(item);
+        return item.IsFavorite;
+    }
+
+    public List<string> AddTagsToItem(UnifiedFootageItem item, string rawInput)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(rawInput)) return [];
+
+        var resolved = FootageLabelEngine.ParseAndResolveTags(rawInput, GetAllKnownTagNames());
+        var added = new List<string>();
+
+        foreach (var tag in resolved)
+        {
+            if (!item.HasTag(tag))
+            {
+                item.Tags.Add(tag);
+                added.Add(tag);
+            }
+        }
+
+        if (added.Count > 0)
+        {
+            PersistItemLabelsAndRefreshUi(item);
+        }
+
+        return added;
+    }
+
+    public bool RemoveTagFromItem(UnifiedFootageItem item, string tagName)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(tagName)) return false;
+
+        string? existing = item.Tags.FirstOrDefault(t => string.Equals(t, tagName.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (existing is null) return false;
+
+        item.Tags.Remove(existing);
+        PersistItemLabelsAndRefreshUi(item);
+        return true;
+    }
+
+    private void PersistItemLabelsAndRefreshUi(UnifiedFootageItem item)
+    {
+        RebuildFavoritesGroupsOnUi();
+        LabelsUpdated?.Invoke(this, EventArgs.Empty);
+
+        var keysSnapshot = FootageLabelEngine.BuildIdentityKeys(item, includeFallbackSignature: true);
+        bool isFavSnapshot = item.IsFavorite;
+        var tagsSnapshot = item.Tags.ToList();
+        DateTime editedUtc = DateTime.UtcNow;
+        string? cloudFileId = CloudStreamService.IsRealGoogleDriveFileId(item.CloudFileId)
+            ? item.CloudFileId
+            : null;
+        GoogleAccountProfile? targetAcc = cloudFileId is not null ? ResolveCloudAccountForItem(item) : null;
+        string fileName = item.FileName;
+
+        _ = Task.Run(async () =>
+        {
+            string? savedItemId = null;
+            await _labelSaveLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                savedItemId = await Database.SaveFootageLabelStateAsync(
+                    keysSnapshot,
+                    isFavSnapshot,
+                    tagsSnapshot,
+                    updatedUtc: editedUtc,
+                    markPendingCloudSync: true).ConfigureAwait(false);
+                var refreshedPersisted = await Database.LoadAllPersistedTagSummariesAsync().ConfigureAwait(false);
+                RunOnUi(() => _persistedTagSummaries = refreshedPersisted);
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticsLogger.LogWarning("Labels", $"Gagal menyimpan favorit/tag: {ex.Message}", fileName);
+            }
+            finally
+            {
+                _labelSaveLock.Release();
+            }
+
+            if (cloudFileId is not null && targetAcc is not null && !string.IsNullOrWhiteSpace(savedItemId))
+            {
+                ScheduleDebouncedCloudLabelPush(targetAcc, cloudFileId);
+            }
+        });
+    }
+
+    private void ScheduleDebouncedCloudLabelPush(GoogleAccountProfile account, string driveFileId)
+    {
+        if (!CloudStreamService.IsRealGoogleDriveFileId(driveFileId)) return;
+
+        var cts = new CancellationTokenSource();
+        var previous = _cloudLabelPushDebounce.AddOrUpdate(driveFileId, cts, (_, old) =>
+        {
+            try { old.Cancel(); } catch { }
+            try { old.Dispose(); } catch { }
+            return cts;
+        });
+        _ = previous;
+        var token = cts.Token;
+        string accountId = account.AccountId;
+        bool isRclone = account.IsRcloneProvider;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // Coalesce rapid consecutive tag/favorite clicks on the same clip into one clean Drive PATCH
+                await Task.Delay(350, token).ConfigureAwait(false);
+
+                var pendingForAccount = await Database.GetPendingCloudLabelPushesAsync(accountId).ConfigureAwait(false);
+                var targetPush = pendingForAccount.FirstOrDefault(p =>
+                    string.Equals(p.DriveFileId, driveFileId, StringComparison.Ordinal));
+                if (targetPush is null || token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var (ok, writtenChunks) = isRclone
+                    ? await RcloneService.UpdateFileLabelPropertiesAsync(
+                        accountId,
+                        targetPush.DriveFileId,
+                        targetPush.IsFavorite,
+                        targetPush.Tags,
+                        targetPush.UpdatedUtc,
+                        targetPush.PreviousCloudTagChunks,
+                        targetPush.FileName,
+                        token).ConfigureAwait(false)
+                    : await DriveSyncService.UpdateFileLabelPropertiesAsync(
+                        accountId,
+                        targetPush.DriveFileId,
+                        targetPush.IsFavorite,
+                        targetPush.Tags,
+                        targetPush.UpdatedUtc,
+                        targetPush.PreviousCloudTagChunks,
+                        targetPush.FileName,
+                        token).ConfigureAwait(false);
+
+                if (ok)
+                {
+                    await Database.MarkFootageLabelCloudSyncedAsync(
+                        targetPush.ItemId,
+                        targetPush.UpdatedUtc,
+                        writtenChunks).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticsLogger.LogWarning("Labels", $"Sinkronisasi cloud favorit/tag tertunda: {ex.Message}", driveFileId);
+            }
+            finally
+            {
+                if (_cloudLabelPushDebounce.TryGetValue(driveFileId, out var active) && ReferenceEquals(active, cts))
+                {
+                    _cloudLabelPushDebounce.TryRemove(driveFileId, out _);
+                }
+                cts.Dispose();
+            }
+        }, CancellationToken.None);
+    }
+
+    public async Task SyncAllAccountsCloudLabelsInBackgroundAsync(CancellationToken ct = default)
+    {
+        if (!await _cloudLabelSyncLock.WaitAsync(0, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            var accountsSnapshot = await Database.GetAccountsAsync().ConfigureAwait(false);
+            if (accountsSnapshot.Count == 0) return;
+
+            bool anyLocalChange = false;
+            foreach (var acc in accountsSnapshot)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    bool changed = acc.IsRcloneProvider
+                        ? await RcloneService.SyncAccountCloudLabelsAsync(acc, ct).ConfigureAwait(false)
+                        : await DriveSyncService.SyncAccountCloudLabelsAsync(acc, ct).ConfigureAwait(false);
+                    if (changed)
+                    {
+                        anyLocalChange = true;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    AppDiagnosticsLogger.LogWarning("Labels", $"Gagal sinkron label cloud untuk {acc.Email}: {ex.Message}");
+                }
+            }
+
+            if (anyLocalChange && !ct.IsCancellationRequested)
+            {
+                var refreshedLabels = await Database.LoadAllFootageLabelsAsync(includeTombstones: true).ConfigureAwait(false);
+                var refreshedPersistedTags = await Database.LoadAllPersistedTagSummariesAsync().ConfigureAwait(false);
+
+                RunOnUi(() =>
+                {
+                    var newlyLinked = FootageLabelEngine.HydrateCatalogLabels(
+                        _masterCatalog,
+                        refreshedLabels,
+                        resetUnmatchedItems: true);
+                    _persistedTagSummaries = refreshedPersistedTags;
+                    RebuildFavoritesGroupsOnUi();
+                    LabelsUpdated?.Invoke(this, EventArgs.Empty);
+
+                    if (newlyLinked.Count > 0)
+                    {
+                        _ = Task.Run(() => Database.LinkFootageLabelKeysBatchAsync(newlyLinked));
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            _cloudLabelSyncLock.Release();
+        }
     }
 
     public IReadOnlyList<UnifiedFootageItem> GetMasterCatalogSnapshot() => _masterCatalog;
@@ -719,6 +1049,7 @@ public sealed partial class MainViewModel : ObservableObject
                 ApplyLoadedJobsOnUi(jobs);
                 hasPendingOnStart = RunningAndQueuedJobs.Count > 0;
                 App.MainAppWindow?.ApplyThemeSetting(loadedSettings.ThemeMode);
+                ApplyLoadedDisplayScalingOnUi(loadedSettings);
             });
 
             // Heal fallback account email/quota in background without blocking scan
@@ -878,10 +1209,12 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusBannerText = Loc["ScanSourcesStatus"];
             });
 
-            var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs, footageGeoMap) = await Task.Run(async () =>
+            var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs, footageGeoMap, labelSnapshots, persistedTags) = await Task.Run(async () =>
             {
                 await GeocodingService.EnsureCacheLoadedAsync().ConfigureAwait(false);
                 var geoMap = await Database.LoadAllFootageGeoCacheAsync().ConfigureAwait(false);
+                var labels = await Database.LoadAllFootageLabelsAsync().ConfigureAwait(false);
+                var pTags = await Database.LoadAllPersistedTagSummariesAsync().ConfigureAwait(false);
 
                 var drives = Scanner.GetDetectedRemovableDrives();
                 var watched = await Database.GetWatchedFoldersAsync().ConfigureAwait(false);
@@ -935,7 +1268,7 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
 
-                return (drives, watched, locals, needHash, cFiles, dbJobs, geoMap);
+                return (drives, watched, locals, needHash, cFiles, dbJobs, geoMap, labels, pTags);
             }, scanToken).ConfigureAwait(false);
 
             var initialUnified = await Task.Run(async () =>
@@ -959,6 +1292,12 @@ public sealed partial class MainViewModel : ObservableObject
                     await Database.UpsertFootageGeoBatchAsync(linkedGeo).ConfigureAwait(false);
                 }
 
+                var linkedLabels = FootageLabelEngine.HydrateCatalogLabels(cat, labelSnapshots);
+                if (linkedLabels.Count > 0)
+                {
+                    await Database.LinkFootageLabelKeysBatchAsync(linkedLabels).ConfigureAwait(false);
+                }
+
                 var healedCloudCaptures = CollectHealedCloudCaptureTimes(cat, cloudFiles);
                 if (healedCloudCaptures.Count > 0)
                 {
@@ -975,6 +1314,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             RunOnUi(() =>
             {
+                _persistedTagSummaries = persistedTags;
                 RemovableDrives.Clear();
                 foreach (var d in detectedDrives) RemovableDrives.Add(d);
                 PrimarySdCard = RemovableDrives.FirstOrDefault(d => d.IsDroneCard) ?? RemovableDrives.FirstOrDefault();
@@ -1048,6 +1388,13 @@ public sealed partial class MainViewModel : ObservableObject
                     if (linkedGeo.Count > 0)
                     {
                         await Database.UpsertFootageGeoBatchAsync(linkedGeo).ConfigureAwait(false);
+                    }
+
+                    var refreshedLabels = await Database.LoadAllFootageLabelsAsync().ConfigureAwait(false);
+                    var linkedLabels = FootageLabelEngine.HydrateCatalogLabels(cat, refreshedLabels);
+                    if (linkedLabels.Count > 0)
+                    {
+                        await Database.LinkFootageLabelKeysBatchAsync(linkedLabels).ConfigureAwait(false);
                     }
 
                     var healedCloudCaptures = CollectHealedCloudCaptureTimes(cat, cloudFiles);
@@ -1204,6 +1551,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             _ = Task.Run(() => EnrichMissingLocationsInBackgroundAsync(_masterCatalog, scanToken), scanToken);
+            _ = Task.Run(() => SyncAllAccountsCloudLabelsInBackgroundAsync(scanToken), scanToken);
         }
         catch (OperationCanceledException)
         {
@@ -1515,6 +1863,10 @@ public sealed partial class MainViewModel : ObservableObject
         {
             g.RefreshMetadata(Loc.LanguageCode);
         }
+        foreach (var g in FavoritesGroups)
+        {
+            g.RefreshMetadata(Loc.LanguageCode);
+        }
     }
 
     private void ApplyThumbnailBatchOnUi((UnifiedFootageItem Item, EnrichedMediaResult Result)[] batch)
@@ -1579,12 +1931,110 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var g in groups)
         {
             g.CardWidth = CardWidth;
+            g.CardHeight = TimelineCardHeight;
             TimelineGroups.Add(g);
         }
 
         IsEmptyTimeline = TimelineGroups.Count == 0;
+        RebuildFavoritesGroupsOnUi();
         UpdateSelectionMetrics();
         CatalogUpdated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RebuildFavoritesGroupsOnUi()
+    {
+        LabeledFootageCount = _masterCatalog.Count(i => i.HasFavoriteOrTags);
+        FavoritesOnlyCount = _masterCatalog.Count(i => i.IsFavorite);
+        TaggedOnlyCount = _masterCatalog.Count(i => i.HasTags);
+
+        var tagSummaries = FootageLabelEngine.BuildCatalogTagSummaries(_masterCatalog);
+        CatalogTags.Clear();
+        foreach (var tag in tagSummaries)
+        {
+            CatalogTags.Add(tag);
+        }
+        DistinctTagCount = CatalogTags.Count;
+
+        if (!string.IsNullOrWhiteSpace(SelectedTagFilter) &&
+            !CatalogTags.Any(t => string.Equals(t.Name, SelectedTagFilter, StringComparison.OrdinalIgnoreCase)))
+        {
+            _suppressFavoritesRebuild = true;
+            try
+            {
+                SelectedTagFilter = null;
+            }
+            finally
+            {
+                _suppressFavoritesRebuild = false;
+            }
+        }
+
+        var labeledItems = FootageLabelEngine.FilterLabeledCatalog(
+            _masterCatalog,
+            FavoritesFilter,
+            SelectedTagFilter);
+
+        var groups = ComparisonEngine.BuildTimelineGroups(
+            labeledItems,
+            TimelineFilterMode.All,
+            FavoritesMediaFilter,
+            accountIdFilter: null,
+            searchQuery: SearchQuery,
+            languageCode: Loc.LanguageCode);
+
+        FavoritesGroups.Clear();
+        foreach (var g in groups)
+        {
+            g.CardWidth = CardWidth;
+            g.CardHeight = TimelineCardHeight;
+            FavoritesGroups.Add(g);
+        }
+
+        IsEmptyFavoritesView = FavoritesGroups.Count == 0;
+        FavoritesStatsSummaryText = Loc.Format(
+            "FavoritesStatsFormat",
+            LabeledFootageCount,
+            FavoritesOnlyCount,
+            DistinctTagCount);
+    }
+
+    public void ResetFavoritesFilters()
+    {
+        _suppressFavoritesRebuild = true;
+        try
+        {
+            FavoritesFilter = FavoritesFilterMode.AllLabeled;
+            FavoritesMediaFilter = MediaFilterMode.AllMedia;
+            SelectedTagFilter = null;
+        }
+        finally
+        {
+            _suppressFavoritesRebuild = false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            SearchQuery = string.Empty;
+        }
+        else
+        {
+            RebuildFavoritesGroupsOnUi();
+        }
+    }
+
+    partial void OnFavoritesFilterChanged(FavoritesFilterMode value)
+    {
+        if (!_suppressFavoritesRebuild) RebuildFavoritesGroupsOnUi();
+    }
+
+    partial void OnFavoritesMediaFilterChanged(MediaFilterMode value)
+    {
+        if (!_suppressFavoritesRebuild) RebuildFavoritesGroupsOnUi();
+    }
+
+    partial void OnSelectedTagFilterChanged(string? value)
+    {
+        if (!_suppressFavoritesRebuild) RebuildFavoritesGroupsOnUi();
     }
 
     partial void OnCardWidthChanged(double value)
@@ -1593,6 +2043,125 @@ public sealed partial class MainViewModel : ObservableObject
         {
             g.CardWidth = value;
         }
+        foreach (var g in FavoritesGroups)
+        {
+            g.CardWidth = value;
+        }
+    }
+
+    partial void OnTimelineCardHeightChanged(double value)
+    {
+        foreach (var g in TimelineGroups)
+        {
+            g.CardHeight = value;
+        }
+        foreach (var g in FavoritesGroups)
+        {
+            g.CardHeight = value;
+        }
+    }
+
+    private void ApplyLoadedDisplayScalingOnUi(AppSettingsModel loadedSettings)
+    {
+        int normUi = UiScalingPolicy.NormalizeUiScalePercent(loadedSettings.UiScalePercent);
+        int normText = UiScalingPolicy.NormalizeTextScalePercent(loadedSettings.TextScalePercent);
+        loadedSettings.UiScalePercent = normUi;
+        loadedSettings.TextScalePercent = normText;
+
+        UiScalePercent = normUi;
+        TextScalePercent = normText;
+        TimelineCardHeight = UiScalingPolicy.ComputeTimelineCardHeight(normText);
+
+        App.MainAppWindow?.ApplyDisplayScaling(normUi, normText);
+    }
+
+    public async Task SetUiScalePercentAsync(int rawPercent, bool showToast = false)
+    {
+        int normalized = UiScalingPolicy.NormalizeUiScalePercent(rawPercent);
+        if (normalized == UiScalePercent && Settings.UiScalePercent == normalized)
+        {
+            return;
+        }
+
+        Settings.UiScalePercent = normalized;
+        UiScalePercent = normalized;
+        App.MainAppWindow?.ApplyDisplayScaling(UiScalePercent, TextScalePercent);
+
+        if (showToast)
+        {
+            RaiseToast(Loc.Format("ToastUiScaleChangedFormat", normalized));
+        }
+
+        await Database.SaveSettingsAsync(Settings).ConfigureAwait(false);
+    }
+
+    public Task StepUiScaleAsync(int direction, bool showToast = true)
+    {
+        int next = UiScalingPolicy.StepUiScale(UiScalePercent, direction);
+        return SetUiScalePercentAsync(next, showToast);
+    }
+
+    private CancellationTokenSource? _scaleSaveDebounceCts;
+
+    public async Task SetTextScalePercentAsync(int rawPercent)
+    {
+        int normalized = UiScalingPolicy.NormalizeTextScalePercent(rawPercent);
+        if (normalized == TextScalePercent && Settings.TextScalePercent == normalized)
+        {
+            return;
+        }
+
+        Settings.TextScalePercent = normalized;
+        TextScalePercent = normalized;
+        TimelineCardHeight = UiScalingPolicy.ComputeTimelineCardHeight(normalized);
+        App.MainAppWindow?.ApplyDisplayScaling(UiScalePercent, TextScalePercent);
+
+        // Debounce rapid slider drags so SQLite writes smoothly without lock contention
+        var nextCts = new CancellationTokenSource();
+        var prevCts = Interlocked.Exchange(ref _scaleSaveDebounceCts, nextCts);
+        prevCts?.Cancel();
+        prevCts?.Dispose();
+        var ct = nextCts.Token;
+
+        try
+        {
+            await Task.Delay(150, ct).ConfigureAwait(false);
+            await Database.SaveSettingsAsync(Settings).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public Task StepTextScaleAsync(int direction)
+    {
+        int next = UiScalingPolicy.StepTextScale(TextScalePercent, direction);
+        return SetTextScalePercentAsync(next);
+    }
+
+    public async Task ResetDisplayScalingAsync(bool showToast = false)
+    {
+        var prevCts = Interlocked.Exchange(ref _scaleSaveDebounceCts, null);
+        prevCts?.Cancel();
+        prevCts?.Dispose();
+
+        bool changed = UiScalePercent != UiScalingPolicy.DefaultUiScalePercent ||
+                       TextScalePercent != UiScalingPolicy.DefaultTextScalePercent;
+
+        Settings.UiScalePercent = UiScalingPolicy.DefaultUiScalePercent;
+        Settings.TextScalePercent = UiScalingPolicy.DefaultTextScalePercent;
+        UiScalePercent = UiScalingPolicy.DefaultUiScalePercent;
+        TextScalePercent = UiScalingPolicy.DefaultTextScalePercent;
+        TimelineCardHeight = UiScalingPolicy.ComputeTimelineCardHeight(UiScalingPolicy.DefaultTextScalePercent);
+
+        App.MainAppWindow?.ApplyDisplayScaling(UiScalePercent, TextScalePercent);
+
+        if (showToast && changed)
+        {
+            RaiseToast(Loc["ToastScaleReset"]);
+        }
+
+        await Database.SaveSettingsAsync(Settings).ConfigureAwait(false);
     }
 
     partial void OnStatusFilterChanged(TimelineFilterMode value) => RebuildFilteredGroupsOnUi();
@@ -1616,6 +2185,10 @@ public sealed partial class MainViewModel : ObservableObject
             item.IsSelected = false;
         }
         foreach (var g in TimelineGroups)
+        {
+            g.IsGroupSelected = false;
+        }
+        foreach (var g in FavoritesGroups)
         {
             g.IsGroupSelected = false;
         }
@@ -2220,15 +2793,15 @@ public sealed partial class MainViewModel : ObservableObject
                 return;
             }
 
+            var linked = _masterCatalog.FirstOrDefault(i =>
+                string.Equals(i.LocalFilePath, nextJob.SourcePath, StringComparison.OrdinalIgnoreCase));
+
             DateTime resolvedCaptureLocal = nextJob.CaptureTimeLocal;
-            if (!FootageTimestampResolver.IsPlausibleCaptureTime(resolvedCaptureLocal))
+            if (!FootageTimestampResolver.IsPlausibleCaptureTime(resolvedCaptureLocal) &&
+                linked is not null &&
+                FootageTimestampResolver.IsPlausibleCaptureTime(linked.CaptureTimeLocal))
             {
-                var linked = _masterCatalog.FirstOrDefault(i =>
-                    string.Equals(i.LocalFilePath, nextJob.SourcePath, StringComparison.OrdinalIgnoreCase));
-                if (linked is not null && FootageTimestampResolver.IsPlausibleCaptureTime(linked.CaptureTimeLocal))
-                {
-                    resolvedCaptureLocal = linked.CaptureTimeLocal;
-                }
+                resolvedCaptureLocal = linked.CaptureTimeLocal;
             }
 
             var input = new UploadExecutionInput(
@@ -2247,7 +2820,10 @@ public sealed partial class MainViewModel : ObservableObject
                 targetAcc.AuthProvider,
                 nextJob.SessionLabel,
                 resolvedCaptureLocal,
-                nextJob.ResumableSessionUri);
+                nextJob.ResumableSessionUri,
+                InitialIsFavorite: linked?.IsFavorite ?? false,
+                InitialTags: linked is { HasTags: true } ? linked.Tags.ToList() : null,
+                InitialLabelsUpdatedUtc: linked is { HasFavoriteOrTags: true } ? DateTime.UtcNow : null);
 
             tcs.TrySetResult((nextJob, input, targetAcc));
         });
@@ -2684,6 +3260,57 @@ public sealed partial class MainViewModel : ObservableObject
                                     ($"DRIVE::{cloudRecord.DriveFileId}", linkedItem.Latitude.Value, linkedItem.Longitude.Value, linkedItem.LocationName ?? string.Empty)
                                 };
                                 _ = Task.Run(() => Database.UpsertFootageGeoBatchAsync(driveGeoEntries));
+                            }
+
+                            if (linkedItem.HasFavoriteOrTags || execInput.InitialIsFavorite || (execInput.InitialTags is { Count: > 0 }))
+                            {
+                                var updatedKeys = FootageLabelEngine.BuildIdentityKeys(linkedItem, includeFallbackSignature: true);
+                                bool isFav = linkedItem.IsFavorite;
+                                var tagSnap = linkedItem.Tags.ToList();
+                                bool unchangedFromInitial = isFav == execInput.InitialIsFavorite &&
+                                    tagSnap.Count == (execInput.InitialTags?.Count ?? 0) &&
+                                    tagSnap.SequenceEqual(execInput.InitialTags ?? [], StringComparer.OrdinalIgnoreCase);
+                                DateTime effectiveTs = unchangedFromInitial && execInput.InitialLabelsUpdatedUtc.HasValue
+                                    ? execInput.InitialLabelsUpdatedUtc.Value
+                                    : DateTime.UtcNow;
+                                int initialChunks = unchangedFromInitial && (isFav || tagSnap.Count > 0)
+                                    ? FootageLabelEngine.PackTagsIntoDriveChunks(tagSnap).Count
+                                    : 0;
+                                bool needsCloudPatch = !unchangedFromInitial && CloudStreamService.IsRealGoogleDriveFileId(cloudRecord.DriveFileId);
+                                var accountSnap = targetAcc;
+                                string uploadedDriveId = cloudRecord.DriveFileId;
+
+                                _ = Task.Run(async () =>
+                                {
+                                    string? savedId = null;
+                                    await _labelSaveLock.WaitAsync().ConfigureAwait(false);
+                                    try
+                                    {
+                                        savedId = await Database.SaveFootageLabelStateAsync(
+                                            updatedKeys,
+                                            isFav,
+                                            tagSnap,
+                                            updatedUtc: effectiveTs,
+                                            markPendingCloudSync: needsCloudPatch).ConfigureAwait(false);
+
+                                        if (!needsCloudPatch && !string.IsNullOrWhiteSpace(savedId))
+                                        {
+                                            await Database.MarkFootageLabelCloudSyncedAsync(savedId, effectiveTs, initialChunks).ConfigureAwait(false);
+                                        }
+                                    }
+                                    catch
+                                    {
+                                    }
+                                    finally
+                                    {
+                                        _labelSaveLock.Release();
+                                    }
+
+                                    if (needsCloudPatch && !string.IsNullOrWhiteSpace(savedId))
+                                    {
+                                        ScheduleDebouncedCloudLabelPush(accountSnap, uploadedDriveId);
+                                    }
+                                });
                             }
                         }
 

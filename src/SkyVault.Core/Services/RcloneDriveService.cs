@@ -468,6 +468,37 @@ public sealed partial class RcloneDriveService
         return syncRes;
     }
 
+    public Task<(bool Succeeded, int WrittenChunkCount)> UpdateFileLabelPropertiesAsync(
+        string accountId,
+        string driveFileId,
+        bool isFavorite,
+        IReadOnlyList<string> tags,
+        DateTime updatedUtc,
+        int previousCloudTagChunks,
+        string? fileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        return _uploadEngine.UpdateFileLabelPropertiesAsync(
+            driveFileId,
+            isFavorite,
+            tags,
+            updatedUtc,
+            previousCloudTagChunks,
+            (force, ct) => GetValidAccessTokenAsync(accountId, force, ct),
+            fileName,
+            cancellationToken);
+    }
+
+    public Task<bool> SyncAccountCloudLabelsAsync(
+        GoogleAccountProfile account,
+        CancellationToken cancellationToken = default)
+    {
+        return _uploadEngine.PullAccountCloudLabelsDirectAsync(
+            account.AccountId,
+            (force, ct) => GetValidAccessTokenAsync(account.AccountId, force, ct),
+            cancellationToken);
+    }
+
     public static List<CloudFileRecord> ParseLsJsonRecords(
         string lsJsonOutput,
         string accountId,

@@ -1735,6 +1735,10 @@ public sealed partial class FlightMapPage : Page
         rowBorder.Tapped += OnClusterRowTapped;
 
         SubscribePreviewItemChanges(item, () => SetImageSourceSafe(thumbImg, item.EffectiveThumbnailPath, decodeWidth: 160));
+        if (UiScalingService.Instance.ShouldApplyTextScale)
+        {
+            UiScalingService.Instance.ApplyTextScaleToSubtree(rowBorder);
+        }
         return rowBorder;
     }
 

@@ -39,10 +39,10 @@ public static class TimelineScrubberCalculator
         return Math.Max(1, (containerW + gapX) / (minW + gapX));
     }
 
-    public static double ComputeGroupHeight(int itemCount, int columns)
+    public static double ComputeGroupHeight(int itemCount, int columns, double cardHeight = DefaultCardHeight)
     {
         int safeCols = Math.Max(1, columns);
-        int itemH = (int)Math.Round(DefaultCardHeight);
+        int itemH = Math.Max(120, (int)Math.Round(double.IsNaN(cardHeight) || cardHeight <= 0 ? DefaultCardHeight : cardHeight));
         int gapY = (int)Math.Round(DefaultRowSpacing);
 
         int rows = itemCount <= 0 ? 0 : (itemCount + safeCols - 1) / safeCols;
@@ -55,7 +55,8 @@ public static class TimelineScrubberCalculator
         double containerWidth,
         double minCardWidth,
         double trackHeightPx,
-        string languageCode = "id-ID")
+        string languageCode = "id-ID",
+        double cardHeight = DefaultCardHeight)
     {
         if (groups is null || groups.Count == 0)
         {
@@ -68,7 +69,7 @@ public static class TimelineScrubberCalculator
             entries[i] = (groups[i].Date, groups[i].Items.Count);
         }
 
-        return BuildLayoutFromEntries(entries, containerWidth, minCardWidth, trackHeightPx, languageCode);
+        return BuildLayoutFromEntries(entries, containerWidth, minCardWidth, trackHeightPx, languageCode, cardHeight);
     }
 
     public static TimelineScrubberLayout BuildLayoutFromEntries(
@@ -76,7 +77,8 @@ public static class TimelineScrubberCalculator
         double containerWidth,
         double minCardWidth,
         double trackHeightPx,
-        string languageCode = "id-ID")
+        string languageCode = "id-ID",
+        double cardHeight = DefaultCardHeight)
     {
         if (groups is null || groups.Count == 0)
         {
@@ -96,7 +98,7 @@ public static class TimelineScrubberCalculator
         for (int i = 0; i < groups.Count; i++)
         {
             var (date, count) = groups[i];
-            double h = ComputeGroupHeight(count, cols);
+            double h = ComputeGroupHeight(count, cols, cardHeight);
             rawSpans[i] = (date, count, cursorY, h);
             cursorY += h;
 

@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using SkyVault.App.Controls;
+using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Localization;
 using SkyVault.Core.Models;
@@ -45,6 +46,9 @@ public sealed partial class UpdateProgressWindow : Window
         ApplyThemeAndBackdrop();
         ConfigureWindowChrome();
         PopulateLocalizedText();
+        ApplyDisplayScaling();
+
+        RootGrid.Loaded += (_, _) => ApplyDisplayScaling();
 
         AppWindow.Closing += OnWindowClosing;
         Closed += (_, _) =>
@@ -66,12 +70,14 @@ public sealed partial class UpdateProgressWindow : Window
     private void ApplyThemeAndBackdrop()
     {
         string themeMode = _viewModel.Settings.ThemeMode;
-        RootGrid.RequestedTheme = themeMode switch
+        var theme = themeMode switch
         {
             "Light" => ElementTheme.Light,
             "System" => ElementTheme.Default,
             _ => ElementTheme.Dark
         };
+        UiScaleHost.RequestedTheme = theme;
+        RootGrid.RequestedTheme = theme;
 
         if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
         {
@@ -83,12 +89,28 @@ public sealed partial class UpdateProgressWindow : Window
         }
     }
 
+    private void ApplyDisplayScaling()
+    {
+        UiScaleHost.ScaleFactor = UiScalingService.Instance.UiScaleFactor;
+        UiScalingService.Instance.ApplyTextScaleToSubtree(RootGrid);
+    }
+
     private void ConfigureWindowChrome()
     {
         Title = LocalizationService.Instance["UpdateWindowTitle"];
 
-        const int width = 520;
-        const int height = 372;
+        double uiScale = UiScalingService.Instance.UiScaleFactor;
+        int width = (int)Math.Round(520 * uiScale);
+        int height = (int)Math.Round(372 * uiScale);
+        try
+        {
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            width = Math.Min(width, Math.Max(420, area.WorkArea.Width - 64));
+            height = Math.Min(height, Math.Max(320, area.WorkArea.Height - 64));
+        }
+        catch
+        {
+        }
         AppWindow.Resize(new SizeInt32(width, height));
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)

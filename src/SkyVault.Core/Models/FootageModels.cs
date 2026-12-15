@@ -44,8 +44,71 @@ public enum FlightMapSourceFilter
     MemoryCard
 }
 
+public enum FavoritesFilterMode
+{
+    AllLabeled,
+    FavoritesOnly,
+    TaggedOnly
+}
+
+public sealed class TagSummaryItem
+{
+    public string Name { get; init; } = string.Empty;
+    public string NormalizedName { get; init; } = string.Empty;
+    public int Count { get; set; }
+
+    public bool HasCount => Count > 0;
+    public string CountText => Count > 0 ? Count.ToString() : string.Empty;
+    public string DisplayWithCount => Count > 0 ? $"{Name} ({Count})" : Name;
+
+    public override string ToString() => Name;
+}
+
+public sealed class FootageLabelSnapshot
+{
+    public string ItemId { get; set; } = string.Empty;
+    public bool IsFavorite { get; set; }
+    public List<string> Tags { get; set; } = [];
+    public HashSet<string> LookupKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
+    public bool PendingCloudSync { get; set; }
+    public int CloudTagChunks { get; set; }
+    public bool HasActiveLabels => IsFavorite || Tags.Count > 0;
+}
+
+public sealed class CloudFileLabelMetadata
+{
+    public string DriveFileId { get; init; } = string.Empty;
+    public string AccountId { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public long SizeBytes { get; init; }
+    public string Md5Checksum { get; init; } = string.Empty;
+    public bool HasSkyVaultLabelState { get; init; }
+    public bool IsFavorite { get; init; }
+    public List<string> Tags { get; init; } = [];
+    public DateTime UpdatedUtc { get; init; } = DateTime.UnixEpoch;
+    public int RawTagChunkCount { get; init; }
+}
+
+public sealed class PendingCloudLabelPush
+{
+    public string ItemId { get; init; } = string.Empty;
+    public string DriveFileId { get; init; } = string.Empty;
+    public string AccountId { get; init; } = string.Empty;
+    public string FileName { get; init; } = string.Empty;
+    public bool IsFavorite { get; init; }
+    public List<string> Tags { get; init; } = [];
+    public DateTime UpdatedUtc { get; init; } = DateTime.UtcNow;
+    public int PreviousCloudTagChunks { get; init; }
+}
+
 public partial class UnifiedFootageItem : ObservableObject
 {
+    public UnifiedFootageItem()
+    {
+        Tags.CollectionChanged += (_, _) => NotifyTagPropertiesChanged();
+    }
+
     public string UniqueKey { get; set; } = string.Empty;
     public string FileName { get; set; } = string.Empty;
     public string BaseName { get; set; } = string.Empty;
@@ -134,6 +197,52 @@ public partial class UnifiedFootageItem : ObservableObject
 
     [ObservableProperty]
     private bool _isSelected;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFavoriteOrTags))]
+    private bool _isFavorite;
+
+    public ObservableCollection<string> Tags { get; } = [];
+
+    public bool HasTags => Tags.Count > 0;
+    public bool HasFavoriteOrTags => IsFavorite || Tags.Count > 0;
+    public int TagCount => Tags.Count;
+    public string TagsSummaryText => Tags.Count == 0 ? string.Empty : string.Join(", ", Tags);
+    public string PrimaryTagBadgeText => Tags.Count switch
+    {
+        0 => string.Empty,
+        1 => Tags[0],
+        _ => $"{Tags[0]} +{Tags.Count - 1}"
+    };
+
+    public bool HasTag(string? tagName)
+    {
+        if (string.IsNullOrWhiteSpace(tagName) || Tags.Count == 0) return false;
+        string trimmed = tagName.Trim();
+        return Tags.Any(t => string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void ReplaceTags(IEnumerable<string> newTags)
+    {
+        Tags.Clear();
+        foreach (var tag in newTags)
+        {
+            if (!string.IsNullOrWhiteSpace(tag))
+            {
+                Tags.Add(tag);
+            }
+        }
+        NotifyTagPropertiesChanged();
+    }
+
+    private void NotifyTagPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(HasTags));
+        OnPropertyChanged(nameof(HasFavoriteOrTags));
+        OnPropertyChanged(nameof(TagCount));
+        OnPropertyChanged(nameof(TagsSummaryText));
+        OnPropertyChanged(nameof(PrimaryTagBadgeText));
+    }
 
     [ObservableProperty]
     private string? _sessionLabel;
@@ -267,6 +376,9 @@ public partial class DateTimelineGroup : ObservableObject
 
     [ObservableProperty]
     private double _cardWidth = 256;
+
+    [ObservableProperty]
+    private double _cardHeight = 192;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasLocation))]
@@ -652,7 +764,10 @@ public sealed record UploadExecutionInput(
     string AuthProvider,
     string SessionLabel,
     DateTime CaptureTimeLocal,
-    string? ResumableSessionUri);
+    string? ResumableSessionUri,
+    bool InitialIsFavorite = false,
+    IReadOnlyList<string>? InitialTags = null,
+    DateTime? InitialLabelsUpdatedUtc = null);
 
 public sealed class TelemetryFrame
 {
@@ -822,6 +937,8 @@ public sealed class AppSettingsModel
     public CloudStreamQuality CloudStreamQuality { get; set; } = CloudStreamQuality.Auto;
     public bool AutoCheckUpdates { get; set; } = true;
     public string LastSeenAppVersion { get; set; } = string.Empty;
+    public int UiScalePercent { get; set; } = Services.UiScalingPolicy.DefaultUiScalePercent;
+    public int TextScalePercent { get; set; } = Services.UiScalingPolicy.DefaultTextScalePercent;
 }
 
 public enum TimelineRailMarkerKind

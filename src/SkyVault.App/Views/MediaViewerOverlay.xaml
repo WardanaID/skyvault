@@ -4,8 +4,38 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ic="using:SkyVault.App.Controls"
     xmlns:loc="using:SkyVault.Core.Localization"
+    xmlns:models="using:SkyVault.Core.Models"
     IsTabStop="True"
     KeyDown="OnOverlayKeyDown">
+
+    <UserControl.Resources>
+        <DataTemplate x:Key="TagSuggestionItemTemplate" x:DataType="models:TagSummaryItem">
+            <Grid ColumnSpacing="8" Padding="2,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ic:VaultIcon Grid.Column="0"
+                              Symbol="Tag"
+                              FontSize="11"
+                              Foreground="{ThemeResource VaultAccentBrush}"
+                              VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{x:Bind Name}"
+                           FontSize="12"
+                           Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2"
+                           Text="{x:Bind CountText}"
+                           FontSize="11"
+                           Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                           Visibility="{x:Bind HasCount, Converter={StaticResource BoolToVis}}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
 
     <Grid x:Name="OverlayRootGrid" Background="{ThemeResource VaultViewerBackdropBrush}">
         <Grid.RowDefinitions>
@@ -20,12 +50,11 @@
               BorderBrush="{ThemeResource VaultCardBorderBrush}"
               BorderThickness="0,0,0,1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,12,0">
                 <Button Click="OnBackClicked" Style="{StaticResource VaultSubtleButtonStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <ic:VaultIcon Symbol="ArrowLeft" FontSize="14" />
@@ -36,6 +65,8 @@
                 <TextBlock x:Name="TitleFileNameText"
                            FontSize="15"
                            FontWeight="Bold"
+                           MaxWidth="280"
+                           TextTrimming="CharacterEllipsis"
                            Foreground="{ThemeResource VaultPrimaryTextBrush}"
                            VerticalAlignment="Center" />
 
@@ -48,15 +79,123 @@
                     <TextBlock x:Name="PositionCounterText" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource VaultSecondaryTextBrush}" />
                 </Border>
 
-                <Border x:Name="StatusPillBorder" Padding="10,4" CornerRadius="12" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <ic:VaultIcon Symbol="CloudCheckmark" FontSize="12" Foreground="White" />
-                        <TextBlock x:Name="StatusPillText" FontSize="11" FontWeight="SemiBold" Foreground="White" />
-                    </StackPanel>
-                </Border>
+                <!-- Sync Status Morph Badge + Quick Favorite & Tag Controls beside Title -->
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Border x:Name="StatusPillBorder"
+                            Height="26"
+                            MinWidth="26"
+                            CornerRadius="13"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            PointerEntered="OnStatusPillPointerEntered"
+                            PointerExited="OnStatusPillPointerExited">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid Width="26" Height="26">
+                                <ic:VaultIcon x:Name="StatusPillIcon"
+                                              Symbol="CloudCheckmark"
+                                              FontSize="12"
+                                              Foreground="White"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                            </Grid>
+                            <Border x:Name="StatusPillTextClip"
+                                    Height="26"
+                                    VerticalAlignment="Center"
+                                    SizeChanged="OnStatusPillTextClipSizeChanged">
+                                <TextBlock x:Name="StatusPillText"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="White"
+                                           Margin="0,0,10,0"
+                                           TextWrapping="NoWrap"
+                                           VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Button x:Name="TopFavoriteBtn"
+                            Click="OnToggleFavoriteClicked"
+                            Height="28"
+                            MinWidth="28"
+                            Padding="7,0"
+                            CornerRadius="14"
+                            BorderThickness="1"
+                            VerticalAlignment="Center"
+                            ToolTipService.ToolTip="{x:Bind loc:LocalizationService.Instance.ViewerFavoriteAdd, Mode=OneWay}">
+                        <ic:VaultIcon x:Name="TopFavoriteIcon" Symbol="StarOutline" FontSize="13" />
+                    </Button>
+
+                    <Button x:Name="TopTagBtn"
+                            Height="28"
+                            MinWidth="28"
+                            Padding="8,0"
+                            CornerRadius="14"
+                            BorderThickness="1"
+                            VerticalAlignment="Center"
+                            ToolTipService.ToolTip="{x:Bind loc:LocalizationService.Instance.ViewerTagButtonTooltip, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <ic:VaultIcon x:Name="TopTagIcon" Symbol="Tag" FontSize="12" />
+                            <TextBlock x:Name="TopTagCountText"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Visibility="Collapsed" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout x:Name="TopTagFlyout"
+                                    Placement="BottomEdgeAlignedLeft"
+                                    Opening="OnTopTagFlyoutOpening"
+                                    Closed="OnTopTagFlyoutClosed">
+                                <StackPanel Width="296" Spacing="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <ic:VaultIcon Symbol="Tag" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind loc:LocalizationService.Instance.ViewerTagFlyoutTitle, Mode=OneWay}"
+                                                   FontSize="13"
+                                                   FontWeight="Bold"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <AutoSuggestBox x:Name="TopTagSuggestBox"
+                                                        Grid.Column="0"
+                                                        PlaceholderText="{x:Bind loc:LocalizationService.Instance.ViewerTagPlaceholder, Mode=OneWay}"
+                                                        TextMemberPath="Name"
+                                                        ItemTemplate="{StaticResource TagSuggestionItemTemplate}"
+                                                        GotFocus="OnTagSuggestBoxGotFocus"
+                                                        Tapped="OnTagSuggestBoxTapped"
+                                                        TextChanged="OnTagSuggestBoxTextChanged"
+                                                        QuerySubmitted="OnTagSuggestBoxQuerySubmitted" />
+                                        <Button x:Name="TopAddTagBtn"
+                                                Grid.Column="1"
+                                                Click="OnTopAddTagClicked"
+                                                Padding="9,6"
+                                                Style="{StaticResource VaultPrimaryButtonStyle}"
+                                                ToolTipService.ToolTip="{x:Bind loc:LocalizationService.Instance.ViewerTagAddTooltip, Mode=OneWay}">
+                                            <ic:VaultIcon Symbol="Add" FontSize="12" />
+                                        </Button>
+                                    </Grid>
+
+                                    <ic:FlowWrapPanel x:Name="TopTagChipsPanel"
+                                                      HorizontalSpacing="6"
+                                                      VerticalSpacing="6" />
+
+                                    <TextBlock x:Name="TopTagEmptyHint"
+                                               Text="{x:Bind loc:LocalizationService.Instance.ViewerTagEmptyHint, Mode=OneWay}"
+                                               FontSize="11"
+                                               Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
             </StackPanel>
 
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Border x:Name="OriginalSourceBadge"
                         Padding="10,5"
                         CornerRadius="8"
@@ -264,6 +403,79 @@
                                    FontSize="11"
                                    FontWeight="Bold"
                                    Foreground="{ThemeResource VaultAccentBrush}" />
+
+                        <!-- Favorites & Custom Tagging Section -->
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="{x:Bind loc:LocalizationService.Instance.ViewerTagsSectionHeader, Mode=OneWay}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+
+                            <Button x:Name="DrawerFavoriteBtn"
+                                    Click="OnToggleFavoriteClicked"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    Padding="12,8"
+                                    CornerRadius="8"
+                                    BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <ic:VaultIcon x:Name="DrawerFavoriteIcon" Symbol="StarOutline" FontSize="14" />
+                                    <TextBlock x:Name="DrawerFavoriteText"
+                                               Text="{x:Bind loc:LocalizationService.Instance.ViewerFavoriteAdd, Mode=OneWay}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <StackPanel Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <ic:VaultIcon Symbol="Tag" FontSize="12" Foreground="{ThemeResource VaultAccentBrush}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="DrawerTagsLabelText"
+                                               Text="{x:Bind loc:LocalizationService.Instance.ViewerTagsLabel, Mode=OneWay}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <AutoSuggestBox x:Name="DrawerTagSuggestBox"
+                                                    Grid.Column="0"
+                                                    PlaceholderText="{x:Bind loc:LocalizationService.Instance.ViewerTagPlaceholder, Mode=OneWay}"
+                                                    TextMemberPath="Name"
+                                                    ItemTemplate="{StaticResource TagSuggestionItemTemplate}"
+                                                    GotFocus="OnTagSuggestBoxGotFocus"
+                                                    Tapped="OnTagSuggestBoxTapped"
+                                                    TextChanged="OnTagSuggestBoxTextChanged"
+                                                    QuerySubmitted="OnTagSuggestBoxQuerySubmitted" />
+                                    <Button x:Name="DrawerAddTagBtn"
+                                            Grid.Column="1"
+                                            Click="OnDrawerAddTagClicked"
+                                            Padding="9,6"
+                                            Style="{StaticResource VaultPrimaryButtonStyle}"
+                                            ToolTipService.ToolTip="{x:Bind loc:LocalizationService.Instance.ViewerTagAddTooltip, Mode=OneWay}">
+                                        <ic:VaultIcon Symbol="Add" FontSize="12" />
+                                    </Button>
+                                </Grid>
+
+                                <ic:FlowWrapPanel x:Name="DrawerTagChipsPanel"
+                                                  HorizontalSpacing="6"
+                                                  VerticalSpacing="6" />
+
+                                <TextBlock x:Name="DrawerTagEmptyHint"
+                                           Text="{x:Bind loc:LocalizationService.Instance.ViewerTagEmptyHint, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <MenuFlyoutSeparator />
 
                         <StackPanel Spacing="4">
                             <TextBlock Text="{x:Bind loc:LocalizationService.Instance.ViewerMediaInfoHeader, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource VaultPrimaryTextBrush}" />

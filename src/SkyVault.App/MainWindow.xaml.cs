@@ -1,14 +1,19 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using SkyVault.App.Helpers;
+using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.App.Views;
 using SkyVault.Core.Models;
+using SkyVault.Core.Services;
 using Windows.Graphics;
 using WinRT.Interop;
 
@@ -47,9 +52,113 @@ public sealed partial class MainWindow : Window
 
         ViewModel.ToastMessageRaised += (_, msg) => ShowToast(msg);
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        ViewModel.Loc.PropertyChanged += OnLocalizationPropertyChanged;
         MediaOverlay.CloseRequested += OnMediaOverlayCloseRequested;
+        RootGrid.Loaded += OnRootGridLoaded;
+        RootGrid.PreviewKeyDown += OnRootGridPreviewKeyDown;
+        SizeChanged += OnWindowSizeChanged;
 
         ContentFrame.Navigate(typeof(TimelinePage), null, new SuppressNavigationTransitionInfo());
+    }
+
+    private void OnRootGridLoaded(object sender, RoutedEventArgs e)
+    {
+        ApplyDisplayScaling(ViewModel.UiScalePercent, ViewModel.TextScalePercent);
+    }
+
+    private void OnWindowSizeChanged(object sender, Microsoft.UI.Xaml.WindowSizeChangedEventArgs args)
+    {
+        UpdateTitleBarMetricsForScale();
+    }
+
+    private void OnLocalizationPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!UiScalingService.Instance.ShouldApplyTextScale)
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+        {
+            UiScalingService.Instance.ApplyTextScaleToSubtree(RootGrid);
+        });
+    }
+
+    private async void OnRootGridPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
+        var altState = InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu);
+        bool isCtrlDown = (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+        bool isAltDown = (altState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+        if (!isCtrlDown || isAltDown)
+        {
+            return;
+        }
+
+        const Windows.System.VirtualKey oemPlus = (Windows.System.VirtualKey)187;
+        const Windows.System.VirtualKey oemMinus = (Windows.System.VirtualKey)189;
+
+        if (e.Key is Windows.System.VirtualKey.Add or oemPlus)
+        {
+            e.Handled = true;
+            await ViewModel.StepUiScaleAsync(+1, showToast: true);
+        }
+        else if (e.Key is Windows.System.VirtualKey.Subtract or oemMinus)
+        {
+            e.Handled = true;
+            await ViewModel.StepUiScaleAsync(-1, showToast: true);
+        }
+        else if (e.Key is Windows.System.VirtualKey.Number0 or Windows.System.VirtualKey.NumberPad0)
+        {
+            e.Handled = true;
+            await ViewModel.SetUiScalePercentAsync(UiScalingPolicy.DefaultUiScalePercent, showToast: true);
+        }
+    }
+
+    public void ApplyDisplayScaling(int uiScalePercent, int textScalePercent)
+    {
+        UiScalingService.Instance.UpdateScale(uiScalePercent, textScalePercent);
+        UiScaleHost.ScaleFactor = UiScalingService.Instance.UiScaleFactor;
+        UpdateTitleBarMetricsForScale();
+
+        UiScalingService.Instance.ApplyTextScaleToSubtree(RootGrid);
+
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+        {
+            UpdateTitleBarMetricsForScale();
+            try
+            {
+                SetTitleBar(TitleBarDragRegion);
+            }
+            catch
+            {
+            }
+
+            if (UiScalingService.Instance.ShouldApplyTextScale)
+            {
+                UiScalingService.Instance.ApplyTextScaleToSubtree(RootGrid);
+            }
+        });
+    }
+
+    private void UpdateTitleBarMetricsForScale()
+    {
+        double rightInsetDips = 0.0;
+        try
+        {
+            if (AppWindowTitleBar.IsCustomizationSupported() && RootGrid.XamlRoot is { RasterizationScale: > 0 } xamlRoot)
+            {
+                rightInsetDips = AppWindow.TitleBar.RightInset / xamlRoot.RasterizationScale;
+            }
+        }
+        catch
+        {
+        }
+
+        double logicalRightPad = UiScalingPolicy.ComputeTitleBarRightPadding(
+            rightInsetDips,
+            UiScalingService.Instance.UiScalePercent);
+        AppTitleBar.Padding = new Thickness(16, 0, logicalRightPad, 0);
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -66,6 +175,11 @@ public sealed partial class MainWindow : Window
                     hiddenScale: 0.96f,
                     enterDurationMs: 240,
                     exitDurationMs: 165);
+                if (ViewModel.IsPostUpdateChangelogVisible && UiScalingService.Instance.ShouldApplyTextScale)
+                {
+                    DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+                        UiScalingService.Instance.ApplyTextScaleToSubtree(PostUpdateChangelogCard));
+                }
             });
         }
         else if (e.PropertyName is nameof(MainViewModel.IsCopyWidgetVisible) or nameof(MainViewModel.CopyWidgetVisibility))
@@ -80,6 +194,11 @@ public sealed partial class MainWindow : Window
                     hiddenScale: 0.96f,
                     enterDurationMs: 240,
                     exitDurationMs: 165);
+                if (ViewModel.IsCopyWidgetVisible && UiScalingService.Instance.ShouldApplyTextScale)
+                {
+                    DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+                        UiScalingService.Instance.ApplyTextScaleToSubtree(CopyProgressCard));
+                }
             });
         }
         else if (e.PropertyName is nameof(MainViewModel.IsUploadWidgetVisible)
@@ -87,7 +206,15 @@ public sealed partial class MainWindow : Window
                  or nameof(MainViewModel.ExpandedUploadCardVisibility)
                  or nameof(MainViewModel.MinimizedUploadPillVisibility))
         {
-            ViewModel.RunOnUi(UpdateUploadFloatingWidgetsAnimated);
+            ViewModel.RunOnUi(() =>
+            {
+                UpdateUploadFloatingWidgetsAnimated();
+                if (ViewModel.IsUploadWidgetVisible && UiScalingService.Instance.ShouldApplyTextScale)
+                {
+                    DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+                        UiScalingService.Instance.ApplyTextScaleToSubtree(BottomRightHudStack));
+                }
+            });
         }
     }
 
@@ -129,12 +256,14 @@ public sealed partial class MainWindow : Window
 
     public void ApplyThemeSetting(string themeMode)
     {
-        RootGrid.RequestedTheme = themeMode switch
+        var theme = themeMode switch
         {
             "Light" => ElementTheme.Light,
             "System" => ElementTheme.Default,
             _ => ElementTheme.Dark
         };
+        UiScaleHost.RequestedTheme = theme;
+        RootGrid.RequestedTheme = theme;
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -168,6 +297,7 @@ public sealed partial class MainWindow : Window
         {
             XamlRoot = RootGrid.XamlRoot
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
         await dlg.ShowAsync();
     }
 
@@ -179,6 +309,7 @@ public sealed partial class MainWindow : Window
             RootNav.SelectedItem = tag switch
             {
                 "timeline" => NavTimelineItem,
+                "favorites" => NavFavoritesItem,
                 "flightmap" => NavFlightMapItem,
                 "sources" => NavSourcesItem,
                 "transfers" => NavTransfersItem,
@@ -201,6 +332,7 @@ public sealed partial class MainWindow : Window
         Type targetType = tag switch
         {
             "timeline" => typeof(TimelinePage),
+            "favorites" => typeof(FavoritesPage),
             "flightmap" => typeof(FlightMapPage),
             "sources" => typeof(SourcesPage),
             "transfers" => typeof(TransfersPage),
@@ -226,6 +358,12 @@ public sealed partial class MainWindow : Window
         IReadOnlyList<UnifiedFootageItem>? customPlaylist = null)
     {
         await MediaOverlay.OpenItemAsync(item, ViewModel, customPlaylist);
+        if (UiScalingService.Instance.ShouldApplyTextScale)
+        {
+            UiScalingService.Instance.ApplyTextScaleToSubtree(MediaOverlay);
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+                UiScalingService.Instance.ApplyTextScaleToSubtree(MediaOverlay));
+        }
     }
 
     private async void OnUpdatePillClicked(object sender, RoutedEventArgs e)
@@ -243,6 +381,7 @@ public sealed partial class MainWindow : Window
         {
             XamlRoot = RootGrid.XamlRoot
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
         await dlg.ShowAsync();
     }
 
@@ -258,6 +397,7 @@ public sealed partial class MainWindow : Window
         {
             XamlRoot = RootGrid.XamlRoot
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
         await dlg.ShowAsync();
     }
 
@@ -277,6 +417,10 @@ public sealed partial class MainWindow : Window
             hiddenScale: 0.96f,
             enterDurationMs: 220,
             exitDurationMs: 160);
+        if (UiScalingService.Instance.ShouldApplyTextScale)
+        {
+            UiScalingService.Instance.ApplyTextScaleToSubtree(AppToastCard);
+        }
 
         _toastTimer?.Stop();
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.8) };
@@ -325,6 +469,7 @@ public sealed partial class MainWindow : Window
                     XamlRoot = RootGrid.XamlRoot,
                     RequestedTheme = RootGrid.ActualTheme
                 };
+                UiScalingService.Instance.ApplyToDialog(warnDialog);
 
                 await warnDialog.ShowAsync();
                 if (warnDialog.SelectedAction == Views.Dialogs.CloseTransferWarningAction.HideToTray)

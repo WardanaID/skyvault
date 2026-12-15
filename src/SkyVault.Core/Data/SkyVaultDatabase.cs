@@ -141,6 +141,34 @@ public sealed class SkyVaultDatabase
                 LocationName TEXT NOT NULL DEFAULT '',
                 UpdatedUtc TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS footage_labels (
+                ItemId TEXT PRIMARY KEY,
+                IsFavorite INTEGER NOT NULL DEFAULT 0,
+                FavoritedUtc TEXT,
+                UpdatedUtc TEXT NOT NULL,
+                PendingCloudSync INTEGER NOT NULL DEFAULT 0,
+                CloudTagChunks INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS footage_label_keys (
+                LookupKey TEXT PRIMARY KEY,
+                ItemId TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_footage_label_keys_item
+                ON footage_label_keys (ItemId);
+
+            CREATE TABLE IF NOT EXISTS footage_tags (
+                ItemId TEXT NOT NULL,
+                TagName TEXT NOT NULL,
+                NormalizedTag TEXT NOT NULL,
+                CreatedUtc TEXT NOT NULL,
+                PRIMARY KEY (ItemId, NormalizedTag)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_footage_tags_norm
+                ON footage_tags (NormalizedTag);
             """);
 
         // Non-destructive schema migration for AuthProvider column on existing skyvault.db
@@ -148,6 +176,17 @@ public sealed class SkyVaultDatabase
         if (!cols.Any(c => string.Equals(c, "AuthProvider", StringComparison.OrdinalIgnoreCase)))
         {
             await conn.ExecuteAsync("ALTER TABLE google_accounts ADD COLUMN AuthProvider TEXT NOT NULL DEFAULT 'CustomOAuth'");
+        }
+
+        // Non-destructive schema migration for cloud sync columns on existing footage_labels table
+        var labelCols = (await conn.QueryAsync<string>("SELECT name FROM pragma_table_info('footage_labels')")).ToList();
+        if (!labelCols.Any(c => string.Equals(c, "PendingCloudSync", StringComparison.OrdinalIgnoreCase)))
+        {
+            await conn.ExecuteAsync("ALTER TABLE footage_labels ADD COLUMN PendingCloudSync INTEGER NOT NULL DEFAULT 0");
+        }
+        if (!labelCols.Any(c => string.Equals(c, "CloudTagChunks", StringComparison.OrdinalIgnoreCase)))
+        {
+            await conn.ExecuteAsync("ALTER TABLE footage_labels ADD COLUMN CloudTagChunks INTEGER NOT NULL DEFAULT 0");
         }
 
         // Self-heal any cloud_files rows whose CaptureTimeUtc was previously overwritten with Google Drive sync date
@@ -943,6 +982,14 @@ public sealed class SkyVaultDatabase
         {
             model.LastSeenAppVersion = lastSeenVer;
         }
+        if (map.TryGetValue(nameof(model.UiScalePercent), out var uiScaleRaw) && int.TryParse(uiScaleRaw, out var uiScaleParsed))
+        {
+            model.UiScalePercent = UiScalingPolicy.NormalizeUiScalePercent(uiScaleParsed);
+        }
+        if (map.TryGetValue(nameof(model.TextScalePercent), out var textScaleRaw) && int.TryParse(textScaleRaw, out var textScaleParsed))
+        {
+            model.TextScalePercent = UiScalingPolicy.NormalizeTextScalePercent(textScaleParsed);
+        }
         return model;
     }
 
@@ -964,7 +1011,9 @@ public sealed class SkyVaultDatabase
             [nameof(settings.DefaultSessionLabel)] = settings.DefaultSessionLabel ?? string.Empty,
             [nameof(settings.CloudStreamQuality)] = settings.CloudStreamQuality.ToString(),
             [nameof(settings.AutoCheckUpdates)] = settings.AutoCheckUpdates.ToString(),
-            [nameof(settings.LastSeenAppVersion)] = settings.LastSeenAppVersion ?? string.Empty
+            [nameof(settings.LastSeenAppVersion)] = settings.LastSeenAppVersion ?? string.Empty,
+            [nameof(settings.UiScalePercent)] = UiScalingPolicy.NormalizeUiScalePercent(settings.UiScalePercent).ToString(CultureInfo.InvariantCulture),
+            [nameof(settings.TextScalePercent)] = UiScalingPolicy.NormalizeTextScalePercent(settings.TextScalePercent).ToString(CultureInfo.InvariantCulture)
         };
 
         foreach (var kv in pairs)
@@ -1142,6 +1191,689 @@ public sealed class SkyVaultDatabase
                     LocationName = (entry.LocationName ?? string.Empty).Trim(),
                     UpdatedUtc = nowUtc
                 },
+                tx);
+        }
+
+        await tx.CommitAsync();
+    }
+
+    public async Task<List<FootageLabelSnapshot>> LoadAllFootageLabelsAsync(bool includeTombstones = false)
+    {
+        await using var conn = OpenConnection();
+
+        var itemRows = (await conn.QueryAsync<(string ItemId, long IsFavorite, string UpdatedUtc, long PendingCloudSync, long CloudTagChunks)>(
+                "SELECT ItemId, IsFavorite, UpdatedUtc, PendingCloudSync, CloudTagChunks FROM footage_labels"))
+            .ToList();
+
+        if (itemRows.Count == 0)
+        {
+            return [];
+        }
+
+        var map = new Dictionary<string, FootageLabelSnapshot>(StringComparer.Ordinal);
+        foreach (var (itemId, isFav, updatedUtcStr, pendingSync, cloudChunks) in itemRows)
+        {
+            if (string.IsNullOrWhiteSpace(itemId)) continue;
+            map[itemId] = new FootageLabelSnapshot
+            {
+                ItemId = itemId,
+                IsFavorite = isFav != 0,
+                UpdatedUtc = TryParseIsoUtc(updatedUtcStr, out var dt) ? dt : DateTime.UnixEpoch,
+                PendingCloudSync = pendingSync != 0,
+                CloudTagChunks = (int)Math.Max(0, cloudChunks)
+            };
+        }
+
+        var keyRows = await conn.QueryAsync<(string LookupKey, string ItemId)>(
+            "SELECT LookupKey, ItemId FROM footage_label_keys");
+        foreach (var (lookupKey, itemId) in keyRows)
+        {
+            if (!string.IsNullOrWhiteSpace(lookupKey) && map.TryGetValue(itemId, out var snap))
+            {
+                snap.LookupKeys.Add(lookupKey);
+            }
+        }
+
+        var tagRows = await conn.QueryAsync<(string ItemId, string TagName)>(
+            "SELECT ItemId, TagName FROM footage_tags ORDER BY CreatedUtc ASC, TagName ASC");
+        foreach (var (itemId, tagName) in tagRows)
+        {
+            if (!string.IsNullOrWhiteSpace(tagName) && map.TryGetValue(itemId, out var snap))
+            {
+                if (!snap.Tags.Any(t => string.Equals(t, tagName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    snap.Tags.Add(tagName);
+                }
+            }
+        }
+
+        return includeTombstones
+            ? map.Values.ToList()
+            : map.Values.Where(s => s.HasActiveLabels).ToList();
+    }
+
+    public async Task<List<TagSummaryItem>> LoadAllPersistedTagSummariesAsync()
+    {
+        await using var conn = OpenConnection();
+        var rows = await conn.QueryAsync<(string NormalizedTag, string TagName, int UsageCount)>(
+            """
+            SELECT NormalizedTag, MIN(TagName) AS TagName, COUNT(DISTINCT ItemId) AS UsageCount
+            FROM footage_tags
+            GROUP BY NormalizedTag
+            ORDER BY UsageCount DESC, TagName ASC
+            """);
+
+        return rows
+            .Where(r => !string.IsNullOrWhiteSpace(r.TagName))
+            .Select(r => new TagSummaryItem
+            {
+                Name = r.TagName,
+                NormalizedName = r.NormalizedTag,
+                Count = r.UsageCount
+            })
+            .ToList();
+    }
+
+    public async Task<string?> SaveFootageLabelStateAsync(
+        IReadOnlyList<string> lookupKeys,
+        bool isFavorite,
+        IReadOnlyList<string> tags,
+        DateTime? updatedUtc = null,
+        bool markPendingCloudSync = true,
+        bool? keepTombstoneIfCleared = null)
+    {
+        var cleanKeys = lookupKeys
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (cleanKeys.Count == 0)
+        {
+            return null;
+        }
+
+        var normalizedTags = new List<(string Display, string Norm)>();
+        var seenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rawTag in tags)
+        {
+            string display = FootageLabelEngine.NormalizeTagDisplay(rawTag);
+            if (string.IsNullOrEmpty(display)) continue;
+            string norm = display.ToLowerInvariant();
+            if (seenTags.Add(norm))
+            {
+                normalizedTags.Add((display, norm));
+            }
+        }
+
+        await using var conn = OpenConnection();
+        await using var tx = await conn.BeginTransactionAsync();
+
+        // Resolve existing ItemId(s) matching strong keys first, then fallback keys
+        var matchedIds = new List<string>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var key in cleanKeys.Where(k => !FootageLabelEngine.IsFallbackSignatureKey(k)))
+        {
+            var found = await conn.QueryFirstOrDefaultAsync<string?>(
+                "SELECT ItemId FROM footage_label_keys WHERE LookupKey = @Key COLLATE NOCASE",
+                new { Key = key },
+                tx);
+            if (!string.IsNullOrWhiteSpace(found) && seenIds.Add(found))
+            {
+                matchedIds.Add(found);
+            }
+        }
+
+        if (matchedIds.Count == 0)
+        {
+            foreach (var key in cleanKeys.Where(FootageLabelEngine.IsFallbackSignatureKey))
+            {
+                var found = await conn.QueryFirstOrDefaultAsync<string?>(
+                    "SELECT ItemId FROM footage_label_keys WHERE LookupKey = @Key COLLATE NOCASE",
+                    new { Key = key },
+                    tx);
+                if (!string.IsNullOrWhiteSpace(found) && seenIds.Add(found))
+                {
+                    matchedIds.Add(found);
+                }
+            }
+        }
+
+        bool hasCloudIdentity = cleanKeys.Any(k => k.StartsWith("DRIVE::", StringComparison.OrdinalIgnoreCase));
+        if (!hasCloudIdentity && matchedIds.Count > 0)
+        {
+            long driveKeyCount = await conn.QuerySingleAsync<long>(
+                "SELECT COUNT(1) FROM footage_label_keys WHERE ItemId IN @Ids AND LookupKey LIKE 'DRIVE::%'",
+                new { Ids = matchedIds },
+                tx);
+            hasCloudIdentity = driveKeyCount > 0;
+        }
+
+        bool shouldKeepTombstone = keepTombstoneIfCleared ?? hasCloudIdentity;
+
+        if (!isFavorite && normalizedTags.Count == 0 && !shouldKeepTombstone)
+        {
+            foreach (var id in matchedIds)
+            {
+                await conn.ExecuteAsync("DELETE FROM footage_tags WHERE ItemId = @ItemId", new { ItemId = id }, tx);
+                await conn.ExecuteAsync("DELETE FROM footage_label_keys WHERE ItemId = @ItemId", new { ItemId = id }, tx);
+                await conn.ExecuteAsync("DELETE FROM footage_labels WHERE ItemId = @ItemId", new { ItemId = id }, tx);
+            }
+            await tx.CommitAsync();
+            return null;
+        }
+
+        string primaryId = matchedIds.Count > 0 ? matchedIds[0] : Guid.NewGuid().ToString("N");
+        DateTime effectiveUtc = updatedUtc.HasValue
+            ? (updatedUtc.Value.Kind == DateTimeKind.Utc ? updatedUtc.Value : updatedUtc.Value.ToUniversalTime())
+            : DateTime.UtcNow;
+        string nowUtcStr = effectiveUtc.ToString("O");
+
+        int existingCloudChunks = 0;
+        if (matchedIds.Count > 0)
+        {
+            existingCloudChunks = (int)await conn.QuerySingleAsync<long>(
+                "SELECT COALESCE(MAX(CloudTagChunks), 0) FROM footage_labels WHERE ItemId IN @Ids",
+                new { Ids = matchedIds },
+                tx);
+        }
+
+        // Merge away any duplicate ItemIds that previously split before hash/cloud reconciliation
+        for (int i = 1; i < matchedIds.Count; i++)
+        {
+            string dupId = matchedIds[i];
+            await conn.ExecuteAsync(
+                "UPDATE OR IGNORE footage_label_keys SET ItemId = @PrimaryId WHERE ItemId = @DupId",
+                new { PrimaryId = primaryId, DupId = dupId },
+                tx);
+            await conn.ExecuteAsync("DELETE FROM footage_label_keys WHERE ItemId = @DupId", new { DupId = dupId }, tx);
+            await conn.ExecuteAsync("DELETE FROM footage_tags WHERE ItemId = @DupId", new { DupId = dupId }, tx);
+            await conn.ExecuteAsync("DELETE FROM footage_labels WHERE ItemId = @DupId", new { DupId = dupId }, tx);
+        }
+
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO footage_labels (ItemId, IsFavorite, FavoritedUtc, UpdatedUtc, PendingCloudSync, CloudTagChunks)
+            VALUES (@ItemId, @IsFavorite, @FavoritedUtc, @UpdatedUtc, @PendingCloudSync, @CloudTagChunks)
+            ON CONFLICT(ItemId) DO UPDATE SET
+                IsFavorite = excluded.IsFavorite,
+                FavoritedUtc = CASE
+                    WHEN excluded.IsFavorite = 1 AND footage_labels.FavoritedUtc IS NULL THEN excluded.UpdatedUtc
+                    WHEN excluded.IsFavorite = 0 THEN NULL
+                    ELSE footage_labels.FavoritedUtc
+                END,
+                UpdatedUtc = excluded.UpdatedUtc,
+                PendingCloudSync = excluded.PendingCloudSync,
+                CloudTagChunks = MAX(footage_labels.CloudTagChunks, excluded.CloudTagChunks)
+            """,
+            new
+            {
+                ItemId = primaryId,
+                IsFavorite = isFavorite ? 1 : 0,
+                FavoritedUtc = isFavorite ? nowUtcStr : null,
+                UpdatedUtc = nowUtcStr,
+                PendingCloudSync = markPendingCloudSync ? 1 : 0,
+                CloudTagChunks = existingCloudChunks
+            },
+            tx);
+
+        foreach (var key in cleanKeys)
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO footage_label_keys (LookupKey, ItemId)
+                VALUES (@LookupKey, @ItemId)
+                ON CONFLICT(LookupKey) DO UPDATE SET ItemId = excluded.ItemId
+                """,
+                new { LookupKey = key, ItemId = primaryId },
+                tx);
+        }
+
+        await conn.ExecuteAsync("DELETE FROM footage_tags WHERE ItemId = @ItemId", new { ItemId = primaryId }, tx);
+
+        foreach (var (display, norm) in normalizedTags)
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO footage_tags (ItemId, TagName, NormalizedTag, CreatedUtc)
+                VALUES (@ItemId, @TagName, @NormalizedTag, @CreatedUtc)
+                ON CONFLICT(ItemId, NormalizedTag) DO UPDATE SET TagName = excluded.TagName
+                """,
+                new
+                {
+                    ItemId = primaryId,
+                    TagName = display,
+                    NormalizedTag = norm,
+                    CreatedUtc = nowUtcStr
+                },
+                tx);
+        }
+
+        await tx.CommitAsync();
+        return primaryId;
+    }
+
+    public async Task MarkFootageLabelCloudSyncedAsync(
+        string itemId,
+        DateTime syncedUpdatedUtc,
+        int writtenCloudTagChunks)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return;
+
+        await using var conn = OpenConnection();
+        var currentUpdatedRaw = await conn.QueryFirstOrDefaultAsync<string?>(
+            "SELECT UpdatedUtc FROM footage_labels WHERE ItemId = @ItemId",
+            new { ItemId = itemId });
+        if (currentUpdatedRaw is null) return;
+
+        DateTime currentUtc = TryParseIsoUtc(currentUpdatedRaw, out var parsed) ? parsed : DateTime.UnixEpoch;
+        DateTime targetUtc = syncedUpdatedUtc.Kind == DateTimeKind.Utc
+            ? syncedUpdatedUtc
+            : syncedUpdatedUtc.ToUniversalTime();
+
+        // Only clear PendingCloudSync if no newer local edit happened while the PATCH request was in flight
+        bool stillCurrent = currentUtc <= targetUtc.AddMilliseconds(5);
+        await conn.ExecuteAsync(
+            """
+            UPDATE footage_labels
+            SET PendingCloudSync = CASE WHEN @ClearPending = 1 THEN 0 ELSE PendingCloudSync END,
+                CloudTagChunks = @CloudTagChunks
+            WHERE ItemId = @ItemId
+            """,
+            new
+            {
+                ItemId = itemId,
+                ClearPending = stillCurrent ? 1 : 0,
+                CloudTagChunks = Math.Max(0, writtenCloudTagChunks)
+            });
+    }
+
+    public async Task<bool> ReconcileCloudLabelsBatchAsync(IEnumerable<CloudFileLabelMetadata> cloudFiles)
+    {
+        var list = cloudFiles
+            .Where(c => !string.IsNullOrWhiteSpace(c.DriveFileId))
+            .ToList();
+        if (list.Count == 0) return false;
+
+        bool anyLocalChange = false;
+
+        await using var conn = OpenConnection();
+        await using var tx = await conn.BeginTransactionAsync();
+
+        foreach (var cloud in list)
+        {
+            var keys = new List<string>(3) { $"DRIVE::{cloud.DriveFileId.Trim()}" };
+            if (!string.IsNullOrWhiteSpace(cloud.Md5Checksum))
+            {
+                keys.Add($"MD5::{cloud.Md5Checksum.Trim().ToLowerInvariant()}");
+            }
+            if (!string.IsNullOrWhiteSpace(cloud.Name) && cloud.SizeBytes >= 1024)
+            {
+                keys.Add($"SIG::{cloud.Name.Trim().ToLowerInvariant()}::{cloud.SizeBytes}");
+            }
+
+            string? matchedId = null;
+            foreach (var key in keys.Where(k => !FootageLabelEngine.IsFallbackSignatureKey(k)))
+            {
+                matchedId = await conn.QueryFirstOrDefaultAsync<string?>(
+                    "SELECT ItemId FROM footage_label_keys WHERE LookupKey = @Key COLLATE NOCASE",
+                    new { Key = key },
+                    tx);
+                if (!string.IsNullOrWhiteSpace(matchedId)) break;
+            }
+            if (string.IsNullOrWhiteSpace(matchedId))
+            {
+                foreach (var key in keys.Where(FootageLabelEngine.IsFallbackSignatureKey))
+                {
+                    matchedId = await conn.QueryFirstOrDefaultAsync<string?>(
+                        "SELECT ItemId FROM footage_label_keys WHERE LookupKey = @Key COLLATE NOCASE",
+                        new { Key = key },
+                        tx);
+                    if (!string.IsNullOrWhiteSpace(matchedId)) break;
+                }
+            }
+
+            if (!cloud.HasSkyVaultLabelState)
+            {
+                if (!string.IsNullOrWhiteSpace(matchedId))
+                {
+                    // Local label exists for this Drive file that hasn't been pushed to Drive properties yet
+                    var localRow = await conn.QueryFirstOrDefaultAsync<(long IsFavorite, long TagCount)>(
+                        """
+                        SELECT fl.IsFavorite,
+                               (SELECT COUNT(1) FROM footage_tags ft WHERE ft.ItemId = fl.ItemId) AS TagCount
+                        FROM footage_labels fl
+                        WHERE fl.ItemId = @ItemId
+                        """,
+                        new { ItemId = matchedId },
+                        tx);
+
+                    foreach (var key in keys)
+                    {
+                        await conn.ExecuteAsync(
+                            """
+                            INSERT INTO footage_label_keys (LookupKey, ItemId)
+                            VALUES (@LookupKey, @ItemId)
+                            ON CONFLICT(LookupKey) DO UPDATE SET ItemId = excluded.ItemId
+                            """,
+                            new { LookupKey = key, ItemId = matchedId },
+                            tx);
+                    }
+
+                    if (localRow.IsFavorite != 0 || localRow.TagCount > 0)
+                    {
+                        await conn.ExecuteAsync(
+                            "UPDATE footage_labels SET PendingCloudSync = 1 WHERE ItemId = @ItemId",
+                            new { ItemId = matchedId },
+                            tx);
+                    }
+                }
+                continue;
+            }
+
+            DateTime cloudUtc = cloud.UpdatedUtc.Kind == DateTimeKind.Utc
+                ? cloud.UpdatedUtc
+                : cloud.UpdatedUtc.ToUniversalTime();
+            string cloudUtcStr = cloudUtc.ToString("O");
+
+            if (string.IsNullOrWhiteSpace(matchedId))
+            {
+                if (!cloud.IsFavorite && cloud.Tags.Count == 0)
+                {
+                    // Cleared cloud tombstone with no local record — nothing to materialize locally
+                    continue;
+                }
+
+                string newId = Guid.NewGuid().ToString("N");
+                await conn.ExecuteAsync(
+                    """
+                    INSERT INTO footage_labels (ItemId, IsFavorite, FavoritedUtc, UpdatedUtc, PendingCloudSync, CloudTagChunks)
+                    VALUES (@ItemId, @IsFavorite, @FavoritedUtc, @UpdatedUtc, 0, @CloudTagChunks)
+                    """,
+                    new
+                    {
+                        ItemId = newId,
+                        IsFavorite = cloud.IsFavorite ? 1 : 0,
+                        FavoritedUtc = cloud.IsFavorite ? cloudUtcStr : null,
+                        UpdatedUtc = cloudUtcStr,
+                        CloudTagChunks = cloud.RawTagChunkCount
+                    },
+                    tx);
+
+                foreach (var key in keys)
+                {
+                    await conn.ExecuteAsync(
+                        """
+                        INSERT INTO footage_label_keys (LookupKey, ItemId)
+                        VALUES (@LookupKey, @ItemId)
+                        ON CONFLICT(LookupKey) DO UPDATE SET ItemId = excluded.ItemId
+                        """,
+                        new { LookupKey = key, ItemId = newId },
+                        tx);
+                }
+
+                foreach (var tag in cloud.Tags)
+                {
+                    string display = FootageLabelEngine.NormalizeTagDisplay(tag);
+                    if (string.IsNullOrEmpty(display)) continue;
+                    await conn.ExecuteAsync(
+                        """
+                        INSERT INTO footage_tags (ItemId, TagName, NormalizedTag, CreatedUtc)
+                        VALUES (@ItemId, @TagName, @NormalizedTag, @CreatedUtc)
+                        ON CONFLICT(ItemId, NormalizedTag) DO UPDATE SET TagName = excluded.TagName
+                        """,
+                        new
+                        {
+                            ItemId = newId,
+                            TagName = display,
+                            NormalizedTag = display.ToLowerInvariant(),
+                            CreatedUtc = cloudUtcStr
+                        },
+                        tx);
+                }
+
+                anyLocalChange = true;
+                continue;
+            }
+
+            // Both local record and cloud state exist — resolve via timestamp (Last-Write-Wins)
+            var existing = await conn.QueryFirstOrDefaultAsync<(long IsFavorite, string UpdatedUtc, long CloudTagChunks)>(
+                "SELECT IsFavorite, UpdatedUtc, CloudTagChunks FROM footage_labels WHERE ItemId = @ItemId",
+                new { ItemId = matchedId },
+                tx);
+
+            foreach (var key in keys)
+            {
+                await conn.ExecuteAsync(
+                    """
+                    INSERT INTO footage_label_keys (LookupKey, ItemId)
+                    VALUES (@LookupKey, @ItemId)
+                    ON CONFLICT(LookupKey) DO UPDATE SET ItemId = excluded.ItemId
+                    """,
+                    new { LookupKey = key, ItemId = matchedId },
+                    tx);
+            }
+
+            DateTime localUtc = TryParseIsoUtc(existing.UpdatedUtc, out var parsedLocal)
+                ? parsedLocal
+                : DateTime.UnixEpoch;
+            long cloudMs = new DateTimeOffset(cloudUtc).ToUnixTimeMilliseconds();
+            long localMs = new DateTimeOffset(localUtc).ToUnixTimeMilliseconds();
+
+            if (cloudMs > localMs)
+            {
+                // Cloud is strictly newer (edited on another device) -> apply cloud state locally
+                await conn.ExecuteAsync(
+                    """
+                    UPDATE footage_labels
+                    SET IsFavorite = @IsFavorite,
+                        FavoritedUtc = CASE
+                            WHEN @IsFavorite = 1 AND FavoritedUtc IS NULL THEN @UpdatedUtc
+                            WHEN @IsFavorite = 0 THEN NULL
+                            ELSE FavoritedUtc
+                        END,
+                        UpdatedUtc = @UpdatedUtc,
+                        PendingCloudSync = 0,
+                        CloudTagChunks = @CloudTagChunks
+                    WHERE ItemId = @ItemId
+                    """,
+                    new
+                    {
+                        ItemId = matchedId,
+                        IsFavorite = cloud.IsFavorite ? 1 : 0,
+                        UpdatedUtc = cloudUtcStr,
+                        CloudTagChunks = cloud.RawTagChunkCount
+                    },
+                    tx);
+
+                await conn.ExecuteAsync("DELETE FROM footage_tags WHERE ItemId = @ItemId", new { ItemId = matchedId }, tx);
+                foreach (var tag in cloud.Tags)
+                {
+                    string display = FootageLabelEngine.NormalizeTagDisplay(tag);
+                    if (string.IsNullOrEmpty(display)) continue;
+                    await conn.ExecuteAsync(
+                        """
+                        INSERT INTO footage_tags (ItemId, TagName, NormalizedTag, CreatedUtc)
+                        VALUES (@ItemId, @TagName, @NormalizedTag, @CreatedUtc)
+                        ON CONFLICT(ItemId, NormalizedTag) DO UPDATE SET TagName = excluded.TagName
+                        """,
+                        new
+                        {
+                            ItemId = matchedId,
+                            TagName = display,
+                            NormalizedTag = display.ToLowerInvariant(),
+                            CreatedUtc = cloudUtcStr
+                        },
+                        tx);
+                }
+
+                anyLocalChange = true;
+            }
+            else if (localMs > cloudMs)
+            {
+                // Local is strictly newer (edited offline here) -> keep local and queue push to Drive
+                await conn.ExecuteAsync(
+                    """
+                    UPDATE footage_labels
+                    SET PendingCloudSync = 1,
+                        CloudTagChunks = MAX(CloudTagChunks, @CloudTagChunks)
+                    WHERE ItemId = @ItemId
+                    """,
+                    new
+                    {
+                        ItemId = matchedId,
+                        CloudTagChunks = cloud.RawTagChunkCount
+                    },
+                    tx);
+            }
+            else
+            {
+                await conn.ExecuteAsync(
+                    """
+                    UPDATE footage_labels
+                    SET PendingCloudSync = 0,
+                        CloudTagChunks = @CloudTagChunks
+                    WHERE ItemId = @ItemId
+                    """,
+                    new
+                    {
+                        ItemId = matchedId,
+                        CloudTagChunks = cloud.RawTagChunkCount
+                    },
+                    tx);
+            }
+        }
+
+        await tx.CommitAsync();
+        return anyLocalChange;
+    }
+
+    public async Task<List<PendingCloudLabelPush>> GetPendingCloudLabelPushesAsync(string? accountIdFilter = null)
+    {
+        await using var conn = OpenConnection();
+
+        var pendingLabels = (await conn.QueryAsync<(string ItemId, long IsFavorite, string UpdatedUtc, long CloudTagChunks)>(
+                "SELECT ItemId, IsFavorite, UpdatedUtc, CloudTagChunks FROM footage_labels WHERE PendingCloudSync = 1"))
+            .ToList();
+
+        if (pendingLabels.Count == 0)
+        {
+            return [];
+        }
+
+        var itemIds = pendingLabels.Select(p => p.ItemId).ToList();
+        var keys = (await conn.QueryAsync<(string LookupKey, string ItemId)>(
+                "SELECT LookupKey, ItemId FROM footage_label_keys WHERE ItemId IN @Ids",
+                new { Ids = itemIds }))
+            .GroupBy(k => k.ItemId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.LookupKey).ToList(), StringComparer.Ordinal);
+
+        var tagsByItem = (await conn.QueryAsync<(string ItemId, string TagName)>(
+                "SELECT ItemId, TagName FROM footage_tags WHERE ItemId IN @Ids ORDER BY CreatedUtc ASC, TagName ASC",
+                new { Ids = itemIds }))
+            .GroupBy(t => t.ItemId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.TagName).ToList(), StringComparer.Ordinal);
+
+        string cloudSql = string.IsNullOrWhiteSpace(accountIdFilter)
+            ? "SELECT DriveFileId, AccountId, Name, Md5Checksum FROM cloud_files WHERE IsTrashed = 0"
+            : "SELECT DriveFileId, AccountId, Name, Md5Checksum FROM cloud_files WHERE IsTrashed = 0 AND AccountId = @AccountId";
+
+        var cloudRows = (await conn.QueryAsync<(string DriveFileId, string AccountId, string Name, string Md5Checksum)>(
+                cloudSql,
+                new { AccountId = accountIdFilter }))
+            .ToList();
+
+        var cloudByDriveId = new Dictionary<string, (string DriveFileId, string AccountId, string Name)>(StringComparer.Ordinal);
+        var cloudByMd5 = new Dictionary<string, (string DriveFileId, string AccountId, string Name)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cf in cloudRows)
+        {
+            if (string.IsNullOrWhiteSpace(cf.DriveFileId) || !CloudStreamService.IsRealGoogleDriveFileId(cf.DriveFileId))
+            {
+                continue;
+            }
+            cloudByDriveId[cf.DriveFileId] = (cf.DriveFileId, cf.AccountId, cf.Name);
+            if (!string.IsNullOrWhiteSpace(cf.Md5Checksum) && !cloudByMd5.ContainsKey(cf.Md5Checksum))
+            {
+                cloudByMd5[cf.Md5Checksum] = (cf.DriveFileId, cf.AccountId, cf.Name);
+            }
+        }
+
+        var pushes = new List<PendingCloudLabelPush>();
+        foreach (var row in pendingLabels)
+        {
+            if (!keys.TryGetValue(row.ItemId, out var itemKeys)) continue;
+
+            (string DriveFileId, string AccountId, string Name)? targetCloud = null;
+            foreach (var k in itemKeys)
+            {
+                if (k.StartsWith("DRIVE::", StringComparison.OrdinalIgnoreCase))
+                {
+                    string id = k["DRIVE::".Length..];
+                    if (cloudByDriveId.TryGetValue(id, out var matched))
+                    {
+                        targetCloud = matched;
+                        break;
+                    }
+                }
+            }
+
+            if (targetCloud is null)
+            {
+                foreach (var k in itemKeys)
+                {
+                    if (k.StartsWith("MD5::", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string md5 = k["MD5::".Length..];
+                        if (cloudByMd5.TryGetValue(md5, out var matched))
+                        {
+                            targetCloud = matched;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (targetCloud is null) continue;
+
+            pushes.Add(new PendingCloudLabelPush
+            {
+                ItemId = row.ItemId,
+                DriveFileId = targetCloud.Value.DriveFileId,
+                AccountId = targetCloud.Value.AccountId,
+                FileName = targetCloud.Value.Name,
+                IsFavorite = row.IsFavorite != 0,
+                Tags = tagsByItem.TryGetValue(row.ItemId, out var tList) ? tList : [],
+                UpdatedUtc = TryParseIsoUtc(row.UpdatedUtc, out var dt) ? dt : DateTime.UtcNow,
+                PreviousCloudTagChunks = (int)Math.Max(0, row.CloudTagChunks)
+            });
+        }
+
+        return pushes;
+    }
+
+    public async Task LinkFootageLabelKeysBatchAsync(IEnumerable<(string LookupKey, string ItemId)> links)
+    {
+        var list = links
+            .Where(l => !string.IsNullOrWhiteSpace(l.LookupKey) && !string.IsNullOrWhiteSpace(l.ItemId))
+            .GroupBy(l => l.LookupKey, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.Last())
+            .ToList();
+
+        if (list.Count == 0) return;
+
+        await using var conn = OpenConnection();
+        await using var tx = await conn.BeginTransactionAsync();
+
+        foreach (var (lookupKey, itemId) in list)
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO footage_label_keys (LookupKey, ItemId)
+                VALUES (@LookupKey, @ItemId)
+                ON CONFLICT(LookupKey) DO UPDATE SET ItemId = excluded.ItemId
+                """,
+                new { LookupKey = lookupKey, ItemId = itemId },
                 tx);
         }
 

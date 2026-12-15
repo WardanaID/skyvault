@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SkyVault.App.Controls;
 using SkyVault.App.Helpers;
+using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Localization;
 using SkyVault.Core.Services;
@@ -181,6 +182,11 @@ public sealed partial class ChangelogDialog : ContentDialog
             };
 
             ReleasesHostStack.Children.Add(cardBorderControl);
+        }
+
+        if (UiScalingService.Instance.ShouldApplyTextScale)
+        {
+            UiScalingService.Instance.ApplyTextScaleToSubtree(ReleasesHostStack);
         }
     }
 

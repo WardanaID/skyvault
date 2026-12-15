@@ -5,7 +5,8 @@
     xmlns:ic="using:SkyVault.App.Controls"
     Title="SkyVault Updater">
 
-    <Grid x:Name="RootGrid" Padding="24,20,24,20">
+    <ic:UiScaleHostPanel x:Name="UiScaleHost">
+        <Grid x:Name="RootGrid" Padding="24,20,24,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -155,5 +156,6 @@
                     Click="OnCancelOrCloseClicked"
                     Style="{StaticResource VaultSubtleButtonStyle}" />
         </StackPanel>
-    </Grid>
+        </Grid>
+    </ic:UiScaleHostPanel>
 </Window>

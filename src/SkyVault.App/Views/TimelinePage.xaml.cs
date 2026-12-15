@@ -152,7 +152,10 @@ public sealed partial class TimelinePage : Page
                     exitDurationMs: 160);
             });
         }
-        else if (e.PropertyName is nameof(MainViewModel.CardWidth) or nameof(MainViewModel.IsEmptyTimeline))
+        else if (e.PropertyName is nameof(MainViewModel.CardWidth)
+                 or nameof(MainViewModel.TimelineCardHeight)
+                 or nameof(MainViewModel.UiScalePercent)
+                 or nameof(MainViewModel.IsEmptyTimeline))
         {
             ViewModel.RunOnUi(QueueTimelineScrubberRebuild);
         }
@@ -234,6 +237,10 @@ public sealed partial class TimelinePage : Page
         if (sender is Border border && border.Tag is UnifiedFootageItem item)
         {
             _cardElementByUniqueKey[item.UniqueKey] = border;
+            if (UiScalingService.Instance.ShouldApplyTextScale)
+            {
+                UiScalingService.Instance.ApplyTextScaleToSubtree(border);
+            }
         }
     }
 
@@ -416,6 +423,7 @@ public sealed partial class TimelinePage : Page
         {
             XamlRoot = XamlRoot
         };
+        UiScalingService.Instance.ApplyToDialog(dialog);
         await dialog.ShowAsync();
     }
 
@@ -492,7 +500,8 @@ public sealed partial class TimelinePage : Page
             contentWidth,
             ViewModel.CardWidth,
             trackHeight,
-            ViewModel.Loc.LanguageCode);
+            ViewModel.Loc.LanguageCode,
+            ViewModel.TimelineCardHeight);
 
         TimelineScrubber.ApplyLayout(_scrubberLayout, ViewModel.Loc.LanguageCode);
         SyncScrubberFromCurrentViewport(showFloatingIndicators);

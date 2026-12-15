@@ -217,6 +217,7 @@ public sealed class FootageComparisonEngine
                         (i.SessionLabel?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
                         (i.CloudFolderPath?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
                         (i.CloudAccountEmail?.Contains(token, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        i.Tags.Any(t => t.Contains(token, StringComparison.OrdinalIgnoreCase)) ||
                         dateIso.Contains(token, StringComparison.OrdinalIgnoreCase) ||
                         dateLocalized.Contains(token, StringComparison.OrdinalIgnoreCase));
                 });

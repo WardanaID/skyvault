@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Models;
 using SkyVault.Core.Services;
@@ -19,9 +21,13 @@ public sealed partial class SettingsPage : Page
         InitializeComponent();
         Loaded += (_, _) =>
         {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+
             _loading = true;
             LanguageCombo.SelectedIndex = ViewModel.Settings.LanguageCode.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             SyncComboLabelsAndSelection();
+            SyncScalingControlsFromViewModel();
             SyncProxyCheck.IsChecked = ViewModel.Settings.SyncProxyFiles;
             MinimizeTrayCheck.IsChecked = ViewModel.Settings.MinimizeToTray;
             VerifyLiveCheck.IsChecked = true;
@@ -36,6 +42,53 @@ public sealed partial class SettingsPage : Page
             RenderSettingsChangelog();
             _ = LoadChangelogsInBackgroundAsync(forceRefresh: false);
         };
+
+        Unloaded += (_, _) =>
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        };
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.UiScalePercent) or nameof(MainViewModel.TextScalePercent))
+        {
+            ViewModel.RunOnUi(() =>
+            {
+                _loading = true;
+                SyncScalingControlsFromViewModel();
+                _loading = false;
+            });
+        }
+    }
+
+    private void SyncScalingControlsFromViewModel()
+    {
+        int uiIdx = UiScalePercentToComboIndex(ViewModel.UiScalePercent);
+        UiScaleDefaultItem.Content = ViewModel.Loc.SettingsScaleDefaultLabel;
+        if (UiScaleCombo.SelectedIndex != uiIdx)
+        {
+            UiScaleCombo.SelectedIndex = -1;
+            UiScaleCombo.SelectedIndex = uiIdx;
+        }
+
+        if (Math.Abs(TextScaleSlider.Value - ViewModel.TextScalePercent) > 0.1)
+        {
+            TextScaleSlider.Value = ViewModel.TextScalePercent;
+        }
+    }
+
+    private static int UiScalePercentToComboIndex(int percent)
+    {
+        int norm = UiScalingPolicy.NormalizeUiScalePercent(percent);
+        for (int i = 0; i < UiScalingPolicy.UiScalePresets.Count; i++)
+        {
+            if (UiScalingPolicy.UiScalePresets[i] == norm)
+            {
+                return i;
+            }
+        }
+        return 1; // 100%
     }
 
     private void SyncComboLabelsAndSelection()
@@ -63,6 +116,7 @@ public sealed partial class SettingsPage : Page
         QualityDataSaverItem.Content = ViewModel.Loc.QualityDataSaver;
         QualityStandardItem.Content = ViewModel.Loc.QualityStandard;
         QualityOriginalItem.Content = ViewModel.Loc.QualityOriginal;
+        UiScaleDefaultItem.Content = ViewModel.Loc.SettingsScaleDefaultLabel;
 
         // Force WinUI 3 ComboBox closed-face ContentPresenter to re-latch updated ComboBoxItem.Content immediately
         ThemeCombo.SelectedIndex = -1;
@@ -70,6 +124,10 @@ public sealed partial class SettingsPage : Page
 
         CloudQualityCombo.SelectedIndex = -1;
         CloudQualityCombo.SelectedIndex = qualityIdx;
+
+        int uiIdx = UiScalePercentToComboIndex(ViewModel.UiScalePercent);
+        UiScaleCombo.SelectedIndex = -1;
+        UiScaleCombo.SelectedIndex = uiIdx;
     }
 
     private async void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
@@ -106,6 +164,47 @@ public sealed partial class SettingsPage : Page
             ViewModel.Settings.CloudStreamQuality = q;
             await ViewModel.Database.SaveSettingsAsync(ViewModel.Settings);
         }
+    }
+
+    private async void OnUiScaleComboChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || UiScaleCombo.SelectedItem is not ComboBoxItem cbi || cbi.Tag is not string rawTag) return;
+        if (int.TryParse(rawTag, out int percent))
+        {
+            await ViewModel.SetUiScalePercentAsync(percent, showToast: false);
+        }
+    }
+
+    private async void OnDecreaseUiScaleClicked(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.StepUiScaleAsync(-1, showToast: false);
+    }
+
+    private async void OnIncreaseUiScaleClicked(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.StepUiScaleAsync(+1, showToast: false);
+    }
+
+    private async void OnTextScaleSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_loading) return;
+        int targetPercent = (int)Math.Round(e.NewValue);
+        await ViewModel.SetTextScalePercentAsync(targetPercent);
+    }
+
+    private async void OnDecreaseTextScaleClicked(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.StepTextScaleAsync(-1);
+    }
+
+    private async void OnIncreaseTextScaleClicked(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.StepTextScaleAsync(+1);
+    }
+
+    private async void OnResetScalingClicked(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.ResetDisplayScalingAsync(showToast: true);
     }
 
     private async void OnToggleChanged(object sender, RoutedEventArgs e)

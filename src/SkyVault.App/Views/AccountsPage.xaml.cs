@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.App.Views.Dialogs;
 using SkyVault.Core.Models;
@@ -63,6 +64,7 @@ public sealed partial class AccountsPage : Page
     private async void OnOpenOAuthWizardClicked(object sender, RoutedEventArgs e)
     {
         var dialog = new OAuthSetupWizardDialog(ViewModel) { XamlRoot = XamlRoot };
+        UiScalingService.Instance.ApplyToDialog(dialog);
         await dialog.ShowAsync();
     }
 
@@ -122,6 +124,7 @@ public sealed partial class AccountsPage : Page
             CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
 
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(input.Text))
         {

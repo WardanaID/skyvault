@@ -204,12 +204,17 @@ public sealed class DriveResumableUploadEngine
         if (string.IsNullOrWhiteSpace(sessionUri) && !gotFinalMetadata)
         {
             ReportStage(TransferStage.ConnectingDrive, 0, 0, null, LocalizationService.Instance["EngineOpeningResumable"]);
+            var initialLabelProps = FootageLabelEngine.EncodeInitialDrivePropertiesForCreate(
+                input.InitialIsFavorite,
+                input.InitialTags,
+                input.InitialLabelsUpdatedUtc);
             sessionUri = await InitiateResumableSessionAsync(
                 input.FileName,
                 GetMimeTypeForExtension(Path.GetExtension(input.FileName)),
                 targetFolderId,
                 totalSize,
                 effectiveCaptureLocal,
+                initialLabelProps,
                 accessTokenProvider,
                 note => ReportStage(TransferStage.ConnectingDrive, 0, 0, null, note),
                 cancellationToken).ConfigureAwait(false);
@@ -507,6 +512,7 @@ public sealed class DriveResumableUploadEngine
             ct).ConfigureAwait(false);
 
         var discoveredFiles = new List<CloudFileRecord>();
+        var discoveredLabels = new List<CloudFileLabelMetadata>();
         var srtKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folderQueue = new Queue<(string FolderId, string RelPath)>();
         var queuedRootIds = new HashSet<string>(StringComparer.Ordinal) { rootId };
@@ -561,7 +567,7 @@ public sealed class DriveResumableUploadEngine
             do
             {
                 string q = Uri.EscapeDataString($"'{folderId}' in parents and trashed = false");
-                string fields = Uri.EscapeDataString("nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,appProperties,webViewLink,trashed,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height,time))");
+                string fields = Uri.EscapeDataString("nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,appProperties,properties,webViewLink,trashed,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height,time))");
                 string url = $"https://www.googleapis.com/drive/v3/files?q={q}&fields={fields}&pageSize=1000" +
                              (string.IsNullOrEmpty(pageToken) ? string.Empty : $"&pageToken={Uri.EscapeDataString(pageToken)}");
 
@@ -640,6 +646,14 @@ public sealed class DriveResumableUploadEngine
                             WebViewLink = webLink,
                             IsTrashed = false
                         });
+
+                        discoveredLabels.Add(FootageLabelEngine.ParseCloudFileLabelMetadata(
+                            f,
+                            id,
+                            accountId,
+                            name,
+                            size,
+                            md5));
                     }
                 }
 
@@ -654,6 +668,16 @@ public sealed class DriveResumableUploadEngine
         }
 
         await _database.ReplaceAccountCloudFilesAsync(accountId, discoveredFiles).ConfigureAwait(false);
+
+        try
+        {
+            await _database.ReconcileCloudLabelsBatchAsync(discoveredLabels).ConfigureAwait(false);
+            await PushPendingLabelsForAccountDirectAsync(accountId, accessTokenProvider, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppDiagnosticsLogger.LogWarning("Labels", $"Rekonsiliasi label cloud tertunda saat indeks: {ex.Message}");
+        }
 
         return new CloudIndexSyncResult(
             discoveredFiles.Count,
@@ -841,33 +865,184 @@ public sealed class DriveResumableUploadEngine
         }
     }
 
+    public async Task<(bool Succeeded, int WrittenChunkCount)> UpdateFileLabelPropertiesAsync(
+        string driveFileId,
+        bool isFavorite,
+        IReadOnlyList<string> tags,
+        DateTime updatedUtc,
+        int previousCloudTagChunks,
+        Func<bool, CancellationToken, Task<string>> accessTokenProvider,
+        string? fileName = null,
+        CancellationToken ct = default)
+    {
+        if (!CloudStreamService.IsRealGoogleDriveFileId(driveFileId))
+        {
+            return (false, previousCloudTagChunks);
+        }
+
+        var (props, writtenChunks) = FootageLabelEngine.EncodeDrivePropertiesPatch(
+            isFavorite,
+            tags,
+            updatedUtc,
+            previousCloudTagChunks);
+
+        string bodyJson = JsonSerializer.Serialize(new { properties = props });
+        string url = $"https://www.googleapis.com/drive/v3/files/{Uri.EscapeDataString(driveFileId)}?fields=id,properties";
+
+        using var resp = await SendDriveApiInstanceAsync(
+            token => new HttpRequestMessage(HttpMethod.Patch, url)
+            {
+                Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) },
+                Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+            },
+            accessTokenProvider,
+            null,
+            ct,
+            throwOnFinalFailure: false,
+            fileName: fileName,
+            operationLabel: "UpdateLabelProperties").ConfigureAwait(false);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            string err = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            AppDiagnosticsLogger.LogWarning(
+                "Labels",
+                $"Gagal sinkronisasi favorit/tag ke Google Drive (HTTP {(int)resp.StatusCode})",
+                fileName ?? driveFileId,
+                err);
+            return (false, previousCloudTagChunks);
+        }
+
+        return (true, writtenChunks);
+    }
+
+    /// <summary>
+    /// Fast cross-device pull: fetches only Drive files carrying SkyVault's public <c>sv_lbl=1</c> marker
+    /// in a single paginated Drive API v3 query, reconciles them against local SQLite by timestamp,
+    /// and flushes any locally newer / pending edits back up to Google Drive.
+    /// </summary>
+    public async Task<bool> PullAccountCloudLabelsDirectAsync(
+        string accountId,
+        Func<bool, CancellationToken, Task<string>> accessTokenProvider,
+        CancellationToken ct = default)
+    {
+        var remoteLabels = new List<CloudFileLabelMetadata>();
+        string q = Uri.EscapeDataString(FootageLabelEngine.DriveLabeledFilesQuery);
+        string fields = Uri.EscapeDataString("nextPageToken,files(id,name,size,md5Checksum,properties)");
+        string? pageToken = null;
+
+        do
+        {
+            ct.ThrowIfCancellationRequested();
+            string url = $"https://www.googleapis.com/drive/v3/files?q={q}&fields={fields}&pageSize=1000" +
+                         (string.IsNullOrEmpty(pageToken) ? string.Empty : $"&pageToken={Uri.EscapeDataString(pageToken)}");
+
+            using var resp = await SendDriveApiInstanceAsync(
+                token => new HttpRequestMessage(HttpMethod.Get, url)
+                {
+                    Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) }
+                },
+                accessTokenProvider,
+                null,
+                ct,
+                throwOnFinalFailure: false,
+                operationLabel: "PullCloudLabels").ConfigureAwait(false);
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                break;
+            }
+
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+
+            if (doc.RootElement.TryGetProperty("files", out var filesArr) && filesArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var f in filesArr.EnumerateArray())
+                {
+                    string id = f.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+
+                    string name = f.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+                    long size = f.TryGetProperty("size", out var sEl) && long.TryParse(sEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sv)
+                        ? sv
+                        : 0;
+                    string md5 = f.TryGetProperty("md5Checksum", out var mEl) ? (mEl.GetString() ?? string.Empty).ToLowerInvariant() : string.Empty;
+
+                    remoteLabels.Add(FootageLabelEngine.ParseCloudFileLabelMetadata(f, id, accountId, name, size, md5));
+                }
+            }
+
+            pageToken = doc.RootElement.TryGetProperty("nextPageToken", out var npEl) ? npEl.GetString() : null;
+        } while (!string.IsNullOrWhiteSpace(pageToken));
+
+        bool anyLocalChange = await _database.ReconcileCloudLabelsBatchAsync(remoteLabels).ConfigureAwait(false);
+        await PushPendingLabelsForAccountDirectAsync(accountId, accessTokenProvider, ct).ConfigureAwait(false);
+        return anyLocalChange;
+    }
+
+    public async Task<int> PushPendingLabelsForAccountDirectAsync(
+        string accountId,
+        Func<bool, CancellationToken, Task<string>> accessTokenProvider,
+        CancellationToken ct = default)
+    {
+        var pendingList = await _database.GetPendingCloudLabelPushesAsync(accountId).ConfigureAwait(false);
+        if (pendingList.Count == 0) return 0;
+
+        int pushedCount = 0;
+        foreach (var push in pendingList)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (ok, writtenChunks) = await UpdateFileLabelPropertiesAsync(
+                push.DriveFileId,
+                push.IsFavorite,
+                push.Tags,
+                push.UpdatedUtc,
+                push.PreviousCloudTagChunks,
+                accessTokenProvider,
+                push.FileName,
+                ct).ConfigureAwait(false);
+
+            if (ok)
+            {
+                await _database.MarkFootageLabelCloudSyncedAsync(push.ItemId, push.UpdatedUtc, writtenChunks).ConfigureAwait(false);
+                pushedCount++;
+            }
+        }
+
+        return pushedCount;
+    }
+
     public static string BuildCreateFileMetadataJson(
         string fileName,
         string parentFolderId,
-        DateTime? captureTimeLocal)
+        DateTime? captureTimeLocal,
+        Dictionary<string, string>? initialPublicProperties = null)
     {
+        var payload = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["name"] = fileName,
+            ["parents"] = new[] { parentFolderId }
+        };
+
         if (captureTimeLocal.HasValue && FootageTimestampResolver.IsPlausibleCaptureTime(captureTimeLocal.Value))
         {
             var (rfc3339Utc, appPropUtc, appPropLocal) = FootageTimestampResolver.FormatDriveCaptureMetadata(captureTimeLocal.Value);
-            return JsonSerializer.Serialize(new
+            payload["createdTime"] = rfc3339Utc;
+            payload["modifiedTime"] = rfc3339Utc;
+            payload["appProperties"] = new Dictionary<string, string>
             {
-                name = fileName,
-                parents = new[] { parentFolderId },
-                createdTime = rfc3339Utc,
-                modifiedTime = rfc3339Utc,
-                appProperties = new Dictionary<string, string>
-                {
-                    [FootageTimestampResolver.AppPropCaptureUtcKey] = appPropUtc,
-                    [FootageTimestampResolver.AppPropCaptureLocalKey] = appPropLocal
-                }
-            });
+                [FootageTimestampResolver.AppPropCaptureUtcKey] = appPropUtc,
+                [FootageTimestampResolver.AppPropCaptureLocalKey] = appPropLocal
+            };
         }
 
-        return JsonSerializer.Serialize(new
+        if (initialPublicProperties is { Count: > 0 })
         {
-            name = fileName,
-            parents = new[] { parentFolderId }
-        });
+            payload["properties"] = initialPublicProperties;
+        }
+
+        return JsonSerializer.Serialize(payload);
     }
 
     private async Task<string> InitiateResumableSessionAsync(
@@ -876,12 +1051,13 @@ public sealed class DriveResumableUploadEngine
         string parentFolderId,
         long totalBytes,
         DateTime? captureTimeLocal,
+        Dictionary<string, string>? initialPublicProperties,
         Func<bool, CancellationToken, Task<string>> accessTokenProvider,
         Action<string>? onRetryNote,
         CancellationToken ct)
     {
         const string endpoint = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum,webViewLink";
-        string bodyJson = BuildCreateFileMetadataJson(fileName, parentFolderId, captureTimeLocal);
+        string bodyJson = BuildCreateFileMetadataJson(fileName, parentFolderId, captureTimeLocal, initialPublicProperties);
 
         using var resp = await SendDriveApiInstanceAsync(
             token =>

@@ -4,7 +4,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using SkyVault.App.Helpers;
+using SkyVault.App.Services;
 using SkyVault.Core.Markdown;
+using SkyVault.Core.Services;
 using Windows.UI;
 using Windows.UI.Text;
 
@@ -44,6 +46,7 @@ public sealed class MarkdownTextView : Grid
     }
 
     private readonly StackPanel _rootStack;
+    private double _lastRenderedTextScaleFactor = 1.0;
 
     public MarkdownTextView()
     {
@@ -54,6 +57,34 @@ public sealed class MarkdownTextView : Grid
         };
         Children.Add(_rootStack);
         ActualThemeChanged += (_, _) => RebuildVisualTree();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        UiScalingService.Instance.ScaleChanged -= OnUiScaleChanged;
+        UiScalingService.Instance.ScaleChanged += OnUiScaleChanged;
+        RefreshTextScale();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        UiScalingService.Instance.ScaleChanged -= OnUiScaleChanged;
+    }
+
+    private void OnUiScaleChanged(object? sender, EventArgs e)
+    {
+        RefreshTextScale();
+    }
+
+    public void RefreshTextScale()
+    {
+        double currentFactor = UiScalingService.Instance.TextScaleFactor;
+        if (Math.Abs(currentFactor - _lastRenderedTextScaleFactor) > 0.001)
+        {
+            RebuildVisualTree();
+        }
     }
 
     private static void OnMarkdownPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -76,7 +107,9 @@ public sealed class MarkdownTextView : Grid
 
         var blocks = MarkdownParser.Parse(raw);
         var palette = ThemePalette.ForTheme(ActualTheme);
-        double baseSize = BaseFontSize > 0 ? BaseFontSize : 12.5;
+        double rawBaseSize = BaseFontSize > 0 ? BaseFontSize : 12.5;
+        _lastRenderedTextScaleFactor = UiScalingService.Instance.TextScaleFactor;
+        double baseSize = UiScalingPolicy.ComputeScaledFontSize(rawBaseSize, UiScalingService.Instance.TextScalePercent);
 
         foreach (var block in blocks)
         {

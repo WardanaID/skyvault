@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using SkyVault.App.Helpers;
+using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.Core.Models;
 using Windows.System;
@@ -200,6 +201,7 @@ public sealed partial class DriveExplorerPage : Page
             CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
 
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Text))
         {
@@ -353,6 +355,7 @@ public sealed partial class DriveExplorerPage : Page
             CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
 
         if (await dlg.ShowAsync() == ContentDialogResult.Primary &&
             !string.IsNullOrWhiteSpace(box.Text) &&
@@ -392,6 +395,7 @@ public sealed partial class DriveExplorerPage : Page
             CloseButtonText = ViewModel.Loc.Cancel,
             DefaultButton = ContentDialogButton.Close
         };
+        UiScalingService.Instance.ApplyToDialog(dlg);
 
         if (await dlg.ShowAsync() == ContentDialogResult.Primary)
         {

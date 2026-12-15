@@ -6,23 +6,24 @@
     xmlns:views="using:SkyVault.App.Views"
     Title="SkyVault">
 
-    <Grid x:Name="RootGrid" RequestedTheme="Dark">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <ic:UiScaleHostPanel x:Name="UiScaleHost" RequestedTheme="Dark">
+        <Grid x:Name="RootGrid" RequestedTheme="Dark">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="48" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-        <!-- Custom Integrated Windows 11 TitleBar -->
-        <Grid x:Name="AppTitleBar"
-              Grid.Row="0"
-              Padding="16,0,148,0"
-              Background="Transparent">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="380" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+            <!-- Custom Integrated Windows 11 TitleBar -->
+            <Grid x:Name="AppTitleBar"
+                  Grid.Row="0"
+                  Padding="16,0,148,0"
+                  Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="2*" MinWidth="120" MaxWidth="380" />
+                    <ColumnDefinition Width="*" MinWidth="36" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
             <!-- Brand Logo -->
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,20,0">
@@ -123,6 +124,12 @@
                 <NavigationViewItem x:Name="NavTimelineItem" Tag="timeline" IsSelected="True" Content="{x:Bind ViewModel.Loc.NavTimeline, Mode=OneWay}">
                     <NavigationViewItem.Icon>
                         <ic:VaultIcon Symbol="Grid" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+
+                <NavigationViewItem x:Name="NavFavoritesItem" Tag="favorites" Content="{x:Bind ViewModel.Loc.NavFavorites, Mode=OneWay}">
+                    <NavigationViewItem.Icon>
+                        <ic:VaultIcon Symbol="Star" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
 
@@ -743,5 +750,6 @@
                 </Border>
             </Grid>
         </NavigationView>
-    </Grid>
+        </Grid>
+    </ic:UiScaleHostPanel>
 </Window>

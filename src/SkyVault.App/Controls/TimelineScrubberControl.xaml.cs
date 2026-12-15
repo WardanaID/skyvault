@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using SkyVault.App.Helpers;
+using SkyVault.App.Services;
 using SkyVault.Core.Models;
 using SkyVault.Core.Services;
 
@@ -53,7 +54,26 @@ public sealed partial class TimelineScrubberControl : UserControl
 
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
         ActualThemeChanged += (_, _) => RebuildMarkersVisuals();
-        Unloaded += (_, _) => _badgeHideTimer.Stop();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        UiScalingService.Instance.ScaleChanged -= OnScaleChanged;
+        UiScalingService.Instance.ScaleChanged += OnScaleChanged;
+        RebuildMarkersVisuals();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        UiScalingService.Instance.ScaleChanged -= OnScaleChanged;
+        _badgeHideTimer.Stop();
+    }
+
+    private void OnScaleChanged(object? sender, EventArgs e)
+    {
+        RebuildMarkersVisuals();
     }
 
     public void SetTooltipText(string tooltip)
@@ -143,7 +163,7 @@ public sealed partial class TimelineScrubberControl : UserControl
                 var tb = new TextBlock
                 {
                     Text = marker.Label,
-                    FontSize = 10.5,
+                    FontSize = Math.Clamp(UiScalingService.Instance.ScaleFontSize(10.5), 8.0, 15.0),
                     FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                     Foreground = textBrush,
                     TextAlignment = TextAlignment.Right

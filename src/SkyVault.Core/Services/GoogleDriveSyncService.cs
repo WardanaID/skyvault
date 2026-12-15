@@ -119,6 +119,45 @@ public sealed class GoogleDriveSyncService
         }
     }
 
+    public async Task<(bool Succeeded, int WrittenChunkCount)> UpdateFileLabelPropertiesAsync(
+        string accountId,
+        string driveFileId,
+        bool isFavorite,
+        IReadOnlyList<string> tags,
+        DateTime updatedUtc,
+        int previousCloudTagChunks,
+        string? fileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (service, credential) = await _authService.CreateDriveClientAsync(accountId, cancellationToken).ConfigureAwait(false);
+        using (service)
+        {
+            return await _uploadEngine.UpdateFileLabelPropertiesAsync(
+                driveFileId,
+                isFavorite,
+                tags,
+                updatedUtc,
+                previousCloudTagChunks,
+                async (_, ct) => await credential.GetAccessTokenForRequestAsync(cancellationToken: ct).ConfigureAwait(false),
+                fileName,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<bool> SyncAccountCloudLabelsAsync(
+        GoogleAccountProfile account,
+        CancellationToken cancellationToken = default)
+    {
+        var (service, credential) = await _authService.CreateDriveClientAsync(account.AccountId, cancellationToken).ConfigureAwait(false);
+        using (service)
+        {
+            return await _uploadEngine.PullAccountCloudLabelsDirectAsync(
+                account.AccountId,
+                async (_, ct) => await credential.GetAccessTokenForRequestAsync(cancellationToken: ct).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public async Task<CloudFileRecord> UploadJobResumableAsync(
         UploadExecutionInput input,
         Func<long> bandwidthLimitBytesProvider,

@@ -74,6 +74,167 @@
                 </StackPanel>
             </Border>
 
+            <!-- Display & Text Scaling (UI Scale 75%-200% step 25% + Text Size Scale 75%-200% step 5%) -->
+            <Border Style="{StaticResource VaultCardBorderStyle}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <ic:VaultIcon Symbol="Expand" FontSize="18" Foreground="{ThemeResource VaultAccentBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.SettingsDisplayScalingSection, Mode=OneWay}"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button x:Name="ResetScalingBtn"
+                                Grid.Column="1"
+                                Click="OnResetScalingClicked"
+                                IsEnabled="{x:Bind ViewModel.IsDisplayScalingCustom, Mode=OneWay}"
+                                Style="{StaticResource VaultSubtleButtonStyle}"
+                                Padding="11,6"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipResetScaling, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ic:VaultIcon Symbol="Undo" FontSize="13" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsScaleResetBtn, Mode=OneWay}" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- UI Scaling (75% - 200%, 25% step, default 100%) -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.SettingsUiScaleTitle, Mode=OneWay}"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.SettingsUiScaleDesc, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button x:Name="DecreaseUiScaleBtn"
+                                    Click="OnDecreaseUiScaleClicked"
+                                    IsEnabled="{x:Bind ViewModel.CanDecreaseUiScale, Mode=OneWay}"
+                                    Padding="10,7"
+                                    Style="{StaticResource VaultSubtleButtonStyle}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipDecreaseUiScale, Mode=OneWay}">
+                                <ic:VaultIcon Symbol="Remove" FontSize="13" />
+                            </Button>
+
+                            <ComboBox x:Name="UiScaleCombo"
+                                      Width="156"
+                                      SelectionChanged="OnUiScaleComboChanged">
+                                <ComboBoxItem Content="75%" Tag="75" />
+                                <ComboBoxItem x:Name="UiScaleDefaultItem" Content="{x:Bind ViewModel.Loc.SettingsScaleDefaultLabel, Mode=OneWay}" Tag="100" />
+                                <ComboBoxItem Content="125%" Tag="125" />
+                                <ComboBoxItem Content="150%" Tag="150" />
+                                <ComboBoxItem Content="175%" Tag="175" />
+                                <ComboBoxItem Content="200%" Tag="200" />
+                            </ComboBox>
+
+                            <Button x:Name="IncreaseUiScaleBtn"
+                                    Click="OnIncreaseUiScaleClicked"
+                                    IsEnabled="{x:Bind ViewModel.CanIncreaseUiScale, Mode=OneWay}"
+                                    Padding="10,7"
+                                    Style="{StaticResource VaultSubtleButtonStyle}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipIncreaseUiScale, Mode=OneWay}">
+                                <ic:VaultIcon Symbol="Add" FontSize="13" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <MenuFlyoutSeparator />
+
+                    <!-- Text Size Scaling (75% - 200%, 5% step, default 100%) -->
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsTextScaleTitle, Mode=OneWay}"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsTextScaleDesc, Mode=OneWay}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button x:Name="DecreaseTextScaleBtn"
+                                        Click="OnDecreaseTextScaleClicked"
+                                        IsEnabled="{x:Bind ViewModel.CanDecreaseTextScale, Mode=OneWay}"
+                                        Padding="10,7"
+                                        Style="{StaticResource VaultSubtleButtonStyle}"
+                                        ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipDecreaseTextScale, Mode=OneWay}">
+                                    <ic:VaultIcon Symbol="Remove" FontSize="13" />
+                                </Button>
+
+                                <Slider x:Name="TextScaleSlider"
+                                        Width="156"
+                                        Minimum="75"
+                                        Maximum="200"
+                                        StepFrequency="5"
+                                        TickFrequency="25"
+                                        TickPlacement="BottomRight"
+                                        VerticalAlignment="Center"
+                                        ValueChanged="OnTextScaleSliderChanged" />
+
+                                <Border MinWidth="54"
+                                        Padding="9,5"
+                                        CornerRadius="7"
+                                        Background="{ThemeResource VaultHudSubCardBrush}"
+                                        BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind ViewModel.TextScaleDisplayText, Mode=OneWay}"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               Foreground="{ThemeResource VaultAccentBrush}"
+                                               HorizontalAlignment="Center" />
+                                </Border>
+
+                                <Button x:Name="IncreaseTextScaleBtn"
+                                        Click="OnIncreaseTextScaleClicked"
+                                        IsEnabled="{x:Bind ViewModel.CanIncreaseTextScale, Mode=OneWay}"
+                                        Padding="10,7"
+                                        Style="{StaticResource VaultSubtleButtonStyle}"
+                                        ToolTipService.ToolTip="{x:Bind ViewModel.Loc.TooltipIncreaseTextScale, Mode=OneWay}">
+                                    <ic:VaultIcon Symbol="Add" FontSize="13" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Live Text Scale Preview -->
+                        <Border Padding="12,10"
+                                CornerRadius="9"
+                                Background="{ThemeResource VaultHudSubCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsTextScalePreviewTitle, Mode=OneWay}"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{ThemeResource VaultAccentBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.Loc.SettingsTextScalePreviewSample, Mode=OneWay}"
+                                           FontSize="13"
+                                           TextWrapping="Wrap"
+                                           Foreground="{ThemeResource VaultPrimaryTextBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- Drone Companion & Safety Rules -->
             <Border Style="{StaticResource VaultCardBorderStyle}">
                 <StackPanel Spacing="14">

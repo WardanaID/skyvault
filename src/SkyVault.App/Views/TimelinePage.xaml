@@ -341,15 +341,14 @@
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <ic:ResponsiveCardWrapPanel MinCardWidth="{Binding CardWidth}"
-                                                                    CardHeight="192"
+                                                                    CardHeight="{Binding CardHeight}"
                                                                     ColumnSpacing="14"
                                                                     RowSpacing="14" />
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="models:UnifiedFootageItem">
-                                            <Border Height="192"
-                                                    Background="{ThemeResource VaultElevatedCardBrush}"
+                                            <Border Background="{ThemeResource VaultElevatedCardBrush}"
                                                     BorderBrush="{ThemeResource VaultCardBorderBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="10"
@@ -361,7 +360,7 @@
                                                 <Grid>
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="136" />
-                                                        <RowDefinition Height="54" />
+                                                        <RowDefinition Height="*" />
                                                     </Grid.RowDefinitions>
 
                                                     <Grid Grid.Row="0" Height="136" CornerRadius="9,9,0,0" Background="#22000000">
@@ -414,6 +413,47 @@
                                                                            Status="{x:Bind SyncStatus, Mode=OneWay}"
                                                                            IsRemovable="{x:Bind IsRemovableSource}"
                                                                            CloudEmail="{x:Bind CloudAccountEmail, Mode=OneWay}" />
+
+                                                        <!-- Bottom-Left Favorite Star & Tag Pill Badges -->
+                                                        <StackPanel Orientation="Horizontal"
+                                                                    Spacing="4"
+                                                                    HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Bottom"
+                                                                    Margin="8,0,0,8">
+                                                            <Border Width="22"
+                                                                    Height="22"
+                                                                    CornerRadius="11"
+                                                                    Background="#CC0F172A"
+                                                                    BorderBrush="#88F59E0B"
+                                                                    BorderThickness="1"
+                                                                    Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                                <ic:VaultIcon Symbol="Star"
+                                                                              FontSize="11"
+                                                                              Foreground="#F59E0B"
+                                                                              HorizontalAlignment="Center"
+                                                                              VerticalAlignment="Center" />
+                                                            </Border>
+
+                                                            <Border Padding="6,2"
+                                                                    CornerRadius="10"
+                                                                    Background="#CC0F172A"
+                                                                    BorderBrush="#6638BDF8"
+                                                                    BorderThickness="1"
+                                                                    VerticalAlignment="Center"
+                                                                    Visibility="{x:Bind HasTags, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                                    ToolTipService.ToolTip="{x:Bind TagsSummaryText, Mode=OneWay}">
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <ic:VaultIcon Symbol="Tag" FontSize="9.5" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                                                    <TextBlock Text="{x:Bind PrimaryTagBadgeText, Mode=OneWay}"
+                                                                               FontSize="10.5"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="#F8FAFC"
+                                                                               MaxWidth="112"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               VerticalAlignment="Center" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </StackPanel>
 
                                                         <!-- Subtle Multi-Frame Hover Scrubbing Progress Line -->
                                                         <ProgressBar VerticalAlignment="Bottom"
