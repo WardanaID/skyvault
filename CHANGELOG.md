@@ -4,6 +4,11 @@ Catatan lengkap perubahan, fitur baru, dan perbaikan pada setiap rilis SkyVault.
 
 ## [v1.2.0] - 2026-12-15
 
+### Favorit, Tag Lintas Perangkat, & Skala Tampilan
+- **Favorit & Tag dengan Sinkronisasi Cloud Google Drive (`FavoritesPage` & `FootageLabelEngine`)**: Menambahkan halaman **Favorit** di navigasi sidebar, lencana Favorit & Tag pada kartu klip, serta pencarian global berdasarkan tag. Status Favorit dan Tag disinkronkan lintas perangkat melalui properti Google Drive (`sv_lbl`/`sv_fav`/`sv_lbl_ts`/`sv_t*`) untuk akun OAuth maupun Rclone lengkap dengan rekonsiliasi stempel waktu.
+- **Kontrol Cepat & *Morphing Sync Pill* di Media Viewer (`MediaViewerOverlay`)**: Pil status *"Tersinkron"* kini bertransisi halus menjadi ikon ringkas berdampingan dengan tombol cepat Favorit & Tag di samping judul klip, plus editor tag kustom ber-*autocomplete* pada panel detail samping.
+- **Pengaturan Skala UI & Ukuran Teks (`UiScalingService` & `UiScalingPolicy`)**: Menambahkan pengaturan skala antarmuka dan ukuran teks di halaman Pengaturan dengan `UiScaleHostPanel` agar tata letak tetap proporsional di berbagai resolusi dan DPI layar.
+
 ### Peta Penerbangan Interaktif (Flight Map) & Optimasi Peta
 - **Halaman Peta Penerbangan Baru (`FlightMapPage` & `FlightMapEngine`)**: Memetakan seluruh footage drone berkoordinat GPS ke peta satelit maupun jalan dengan pengelompokan (*clustering*) marker otomatis, filter sumber (*Semua*, *Cloud*, *Kartu Memori*), framing kamera otomatis, serta drawer daftar penerbangan di navigasi sidebar.
 - **Animasi Lintasan Terbang & Kartu Pratinjau Cerdas**: Menampilkan animasi jalur `.SRT` lengkap dengan marker drone meluncur dan radar *takeoff* berbasis GPU Compositor, penempatan kartu pratinjau *trajectory-aware* agar tidak menutupi lintasan terbang, tombol pindah posisi sudut serta geser (*drag*) manual, dan akses langsung memutar klip di Media Viewer.
