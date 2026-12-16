@@ -30,25 +30,7 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
         AlreadyReadyTitleText.Text = loc["OAuthDlgAlreadyReadyTitle"];
         AlreadyReadyDescText.Text = loc["OAuthDlgAlreadyReadyDesc"];
         OpenTestUsersQuickBtnText.Text = loc["OAuthDlgOpenTestUsersQuickBtn"];
-        GuideExpanderHeaderText.Text = loc["OAuthDlgGuideExpanderHeader"];
-        ReqHeaderText.Text = loc["OAuthDlgReqHeader"];
-
-        Step1TitleText.Text = loc["OAuthDlgStep1Title"];
-        Step1DescText.Text = loc["OAuthDlgStep1Desc"];
-        Step1BtnText.Text = loc["OAuthDlgStep1Btn"];
-
-        Step2TitleText.Text = loc["OAuthDlgStep2Title"];
-        Step2DescText.Text = loc["OAuthDlgStep2Desc"];
-        Step2BtnText.Text = loc["OAuthDlgStep2Btn"];
-
-        Step3TitleText.Text = loc["OAuthDlgStep3Title"];
-        Step3DescText.Text = loc["OAuthDlgStep3Desc"];
-        Step3OverviewBtnText.Text = loc["OAuthDlgStep3OverviewBtn"];
-        Step3AudienceBtnText.Text = loc["OAuthDlgStep3AudienceBtn"];
-
-        Step4TitleText.Text = loc["OAuthDlgStep4Title"];
-        Step4DescText.Text = loc["OAuthDlgStep4Desc"];
-        Step4BtnText.Text = loc["OAuthDlgStep4Btn"];
+        SetupStepsExpander.ApplyLocalizedStrings(loc);
 
         Step5TitleText.Text = loc["OAuthDlgStep5Title"];
         BrowserNoteTitleText.Text = loc["OAuthDlgBrowserNoteTitle"];
@@ -81,42 +63,24 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
         RefreshStepVisuals();
     }
 
-    private void OnOpenStep1ProjectClicked(object sender, RoutedEventArgs e)
-    {
-        NativeFileDialogs.OpenUrlOffThread(GoogleOAuthGuideUrls.CreateProjectUrl);
-        MarkStepDone(0);
-    }
-
-    private void OnOpenStep2DriveApiClicked(object sender, RoutedEventArgs e)
-    {
-        NativeFileDialogs.OpenUrlOffThread(GoogleOAuthGuideUrls.EnableDriveApiUrl);
-        MarkStepDone(1);
-    }
-
-    private void OnOpenStep3OverviewClicked(object sender, RoutedEventArgs e)
-    {
-        NativeFileDialogs.OpenUrlOffThread(GoogleOAuthGuideUrls.AuthOverviewUrl);
-    }
-
     private void OnOpenStep3AudienceClicked(object sender, RoutedEventArgs e)
     {
         NativeFileDialogs.OpenUrlOffThread(GoogleOAuthGuideUrls.AuthAudienceUrl);
         MarkStepDone(2);
     }
 
-    private void OnOpenStep4ClientsClicked(object sender, RoutedEventArgs e)
+    private void OnGuideStepBadgeToggled(object? sender, int stepNumber)
     {
-        NativeFileDialogs.OpenUrlOffThread(GoogleOAuthGuideUrls.AuthClientsUrl);
-        MarkStepDone(3);
-    }
-
-    private void OnToggleStepBadgeClicked(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button btn && btn.Tag is string tag && int.TryParse(tag, out int stepNumber) && stepNumber is >= 1 and <= 4)
+        if (stepNumber is >= 1 and <= 4)
         {
             _stepDone[stepNumber - 1] = !_stepDone[stepNumber - 1];
             RefreshStepVisuals();
         }
+    }
+
+    private void OnGuideStepCompleted(object? sender, int zeroBasedIndex)
+    {
+        MarkStepDone(zeroBasedIndex);
     }
 
     private void MarkStepDone(int zeroBasedIndex)
@@ -128,10 +92,7 @@ public sealed partial class OAuthSetupWizardDialog : ContentDialog
 
     private void RefreshStepVisuals()
     {
-        SetBadgeVisual(Step1PendingBadge, Step1DoneBadge, _stepDone[0]);
-        SetBadgeVisual(Step2PendingBadge, Step2DoneBadge, _stepDone[1]);
-        SetBadgeVisual(Step3PendingBadge, Step3DoneBadge, _stepDone[2]);
-        SetBadgeVisual(Step4PendingBadge, Step4DoneBadge, _stepDone[3]);
+        SetupStepsExpander.UpdateStepVisuals(_stepDone[0], _stepDone[1], _stepDone[2], _stepDone[3]);
         SetBadgeVisual(Step5PendingBadge, Step5DoneBadge, _stepDone[4]);
 
         int doneCount = _stepDone.Count(done => done);

@@ -1,0 +1,52 @@
+<UserControl
+    x:Class="SkyVault.App.Controls.FootageSelectionBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:SkyVault.App.Controls"
+    IsTabStop="False">
+
+    <Border Padding="16,10"
+            CornerRadius="24"
+            Background="{ThemeResource VaultHudBackdropBrush}"
+            BorderBrush="{ThemeResource VaultBannerBorderBrush}"
+            BorderThickness="1">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Click="OnClearSelectionButtonClicked" Padding="8,5" CornerRadius="14">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ic:VaultIcon Symbol="Dismiss" FontSize="12" />
+                    <TextBlock Text="{x:Bind ViewModel.SelectedSummaryText, Mode=OneWay}" FontWeight="SemiBold" />
+                </StackPanel>
+            </Button>
+
+            <AppBarSeparator />
+
+            <Button Style="{StaticResource VaultPrimaryButtonStyle}" Click="OnUploadSelectedButtonClicked">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <ic:VaultIcon Symbol="ArrowUpload" FontSize="13" />
+                    <TextBlock Text="{x:Bind ViewModel.Loc.BtnUploadToDrive, Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+
+            <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnOffloadSelectedButtonClicked">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <ic:VaultIcon Symbol="Flash" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" />
+                    <TextBlock Text="{x:Bind ViewModel.Loc.BtnQuickOffloadShort, Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+
+            <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnCopySelectedButtonClicked">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <ic:VaultIcon Symbol="Copy" FontSize="13" Foreground="{ThemeResource VaultAmberBrush}" />
+                    <TextBlock Text="{x:Bind ViewModel.Loc.BtnCopyTo, Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+
+            <Button Style="{StaticResource VaultSubtleButtonStyle}" Click="OnFreeUpSpaceButtonClicked">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <ic:VaultIcon Symbol="Broom" FontSize="13" Foreground="{ThemeResource VaultEmeraldBrush}" />
+                    <TextBlock Text="{x:Bind ViewModel.Loc.BtnFreeUpSpace, Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </Border>
+</UserControl>

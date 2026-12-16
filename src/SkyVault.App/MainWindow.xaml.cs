@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
@@ -6,25 +5,20 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using SkyVault.App.Helpers;
 using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.App.Views;
-using SkyVault.Core.Models;
 using SkyVault.Core.Services;
 using Windows.Graphics;
-using WinRT.Interop;
 
 namespace SkyVault.App;
 
 public sealed partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; }
-    private DispatcherTimer? _toastTimer;
     private bool _syncingNavSelection;
-    private bool _closeWarningDialogOpen;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -115,52 +109,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public void ApplyDisplayScaling(int uiScalePercent, int textScalePercent)
-    {
-        UiScalingService.Instance.UpdateScale(uiScalePercent, textScalePercent);
-        UiScaleHost.ScaleFactor = UiScalingService.Instance.UiScaleFactor;
-        UpdateTitleBarMetricsForScale();
-
-        UiScalingService.Instance.ApplyTextScaleToSubtree(RootGrid);
-
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
-        {
-            UpdateTitleBarMetricsForScale();
-            try
-            {
-                SetTitleBar(TitleBarDragRegion);
-            }
-            catch
-            {
-            }
-
-            if (UiScalingService.Instance.ShouldApplyTextScale)
-            {
-                UiScalingService.Instance.ApplyTextScaleToSubtree(RootGrid);
-            }
-        });
-    }
-
-    private void UpdateTitleBarMetricsForScale()
-    {
-        double rightInsetDips = 0.0;
-        try
-        {
-            if (AppWindowTitleBar.IsCustomizationSupported() && RootGrid.XamlRoot is { RasterizationScale: > 0 } xamlRoot)
-            {
-                rightInsetDips = AppWindow.TitleBar.RightInset / xamlRoot.RasterizationScale;
-            }
-        }
-        catch
-        {
-        }
-
-        double logicalRightPad = UiScalingPolicy.ComputeTitleBarRightPadding(
-            rightInsetDips,
-            UiScalingService.Instance.UiScalePercent);
-        AppTitleBar.Padding = new Thickness(16, 0, logicalRightPad, 0);
-    }
-
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(MainViewModel.IsPostUpdateChangelogVisible) or nameof(MainViewModel.PostUpdateChangelogVisibility))
@@ -242,18 +190,6 @@ public sealed partial class MainWindow : Window
             exitDurationMs: 150);
     }
 
-    private void TryApplyMicaBackdrop()
-    {
-        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
-        {
-            SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
-        }
-        else if (Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
-        {
-            SystemBackdrop = new DesktopAcrylicBackdrop();
-        }
-    }
-
     public void ApplyThemeSetting(string themeMode)
     {
         var theme = themeMode switch
@@ -289,17 +225,6 @@ public sealed partial class MainWindow : Window
     private void OnSpeedPillClicked(object sender, RoutedEventArgs e) => NavigateByTag("transfers");
     private void OnAccountPillClicked(object sender, RoutedEventArgs e) => NavigateByTag("accounts");
     private async void OnOpenDiagnosticsLogClicked(object sender, RoutedEventArgs e) => await ShowDiagnosticsLogDialogAsync();
-
-    public async Task ShowDiagnosticsLogDialogAsync(string? filterFileName = null)
-    {
-        if (RootGrid.XamlRoot is null) return;
-        var dlg = new Views.Dialogs.DiagnosticsLogDialog(filterFileName)
-        {
-            XamlRoot = RootGrid.XamlRoot
-        };
-        UiScalingService.Instance.ApplyToDialog(dlg);
-        await dlg.ShowAsync();
-    }
 
     public void NavigateByTag(string tag)
     {
@@ -351,185 +276,4 @@ public sealed partial class MainWindow : Window
 
         ContentFrame.Navigate(targetType, null, new EntranceNavigationTransitionInfo());
     }
-
-    public async void OpenMediaViewer(
-        UnifiedFootageItem item,
-        UIElement? sourceThumbnailElement,
-        IReadOnlyList<UnifiedFootageItem>? customPlaylist = null)
-    {
-        await MediaOverlay.OpenItemAsync(item, ViewModel, customPlaylist);
-        if (UiScalingService.Instance.ShouldApplyTextScale)
-        {
-            UiScalingService.Instance.ApplyTextScaleToSubtree(MediaOverlay);
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
-                UiScalingService.Instance.ApplyTextScaleToSubtree(MediaOverlay));
-        }
-    }
-
-    private async void OnUpdatePillClicked(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel.LatestUpdateInfo is { } info)
-        {
-            await ShowAppUpdateDialogAsync(info);
-        }
-    }
-
-    public async Task ShowAppUpdateDialogAsync(SkyVault.Core.Services.AppUpdateCheckResult releaseInfo)
-    {
-        if (RootGrid.XamlRoot is null) return;
-        var dlg = new Views.Dialogs.AppUpdateDialog(ViewModel, releaseInfo)
-        {
-            XamlRoot = RootGrid.XamlRoot
-        };
-        UiScalingService.Instance.ApplyToDialog(dlg);
-        await dlg.ShowAsync();
-    }
-
-    private async void OnOpenFullChangelogFromCardClicked(object sender, RoutedEventArgs e)
-    {
-        await ShowChangelogDialogAsync();
-    }
-
-    public async Task ShowChangelogDialogAsync()
-    {
-        if (RootGrid.XamlRoot is null) return;
-        var dlg = new Views.Dialogs.ChangelogDialog(ViewModel)
-        {
-            XamlRoot = RootGrid.XamlRoot
-        };
-        UiScalingService.Instance.ApplyToDialog(dlg);
-        await dlg.ShowAsync();
-    }
-
-    private void OnMediaOverlayCloseRequested(object? sender, UnifiedFootageItem closedItem)
-    {
-        MediaOverlay.Visibility = Visibility.Collapsed;
-    }
-
-    public void ShowToast(string message)
-    {
-        AppToastMessageText.Text = message;
-        CompositionMotionHelper.SetFloatingVisibleAnimated(
-            AppToastCard,
-            shouldShow: true,
-            offsetX: 0f,
-            offsetY: 18f,
-            hiddenScale: 0.96f,
-            enterDurationMs: 220,
-            exitDurationMs: 160);
-        if (UiScalingService.Instance.ShouldApplyTextScale)
-        {
-            UiScalingService.Instance.ApplyTextScaleToSubtree(AppToastCard);
-        }
-
-        _toastTimer?.Stop();
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.8) };
-        _toastTimer.Tick += (_, _) => DismissToast();
-        _toastTimer.Start();
-    }
-
-    private void OnDismissToastClicked(object sender, RoutedEventArgs e) => DismissToast();
-
-    private void DismissToast()
-    {
-        _toastTimer?.Stop();
-        CompositionMotionHelper.SetFloatingVisibleAnimated(
-            AppToastCard,
-            shouldShow: false,
-            offsetX: 0f,
-            offsetY: 16f,
-            hiddenScale: 0.96f,
-            enterDurationMs: 220,
-            exitDurationMs: 160);
-    }
-
-    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
-    {
-        if (App.IsExplicitExitRequested)
-        {
-            (Application.Current as App)?.CleanupServices();
-            return;
-        }
-
-        // Prevent accidental close while uploads are actively running!
-        if (ViewModel.HasActiveTransfers)
-        {
-            args.Cancel = true;
-            if (_closeWarningDialogOpen || RootGrid.XamlRoot is null) return;
-
-            _closeWarningDialogOpen = true;
-            try
-            {
-                int remaining = ViewModel.RunningAndQueuedJobs.Count;
-                var warnDialog = new Views.Dialogs.CloseTransferWarningDialog(
-                    remaining,
-                    ViewModel.OverallQueueSummary,
-                    ViewModel.CopyWidgetHeaderText)
-                {
-                    XamlRoot = RootGrid.XamlRoot,
-                    RequestedTheme = RootGrid.ActualTheme
-                };
-                UiScalingService.Instance.ApplyToDialog(warnDialog);
-
-                await warnDialog.ShowAsync();
-                if (warnDialog.SelectedAction == Views.Dialogs.CloseTransferWarningAction.HideToTray)
-                {
-                    sender.Hide();
-                    ViewModel.TrayService.ShowNotification(
-                        ViewModel.Loc["TrayRunningTitle"],
-                        ViewModel.Loc["TrayRunningBody"]);
-                }
-                else if (warnDialog.SelectedAction == Views.Dialogs.CloseTransferWarningAction.StopAndExit)
-                {
-                    ViewModel.StopAllTransfersForExit();
-                    App.IsExplicitExitRequested = true;
-                    (Application.Current as App)?.CleanupServices();
-                    Close();
-                    Application.Current.Exit();
-                }
-            }
-            finally
-            {
-                _closeWarningDialogOpen = false;
-            }
-            return;
-        }
-
-        (Application.Current as App)?.CleanupServices();
-    }
-
-    public void RestoreFromTray()
-    {
-        AppWindow.Show();
-        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized)
-        {
-            presenter.Restore();
-        }
-
-        IntPtr hwnd = WindowNative.GetWindowHandle(this);
-        if (hwnd != IntPtr.Zero)
-        {
-            if (IsIconic(hwnd))
-            {
-                ShowWindow(hwnd, SwRestore);
-            }
-            SetForegroundWindow(hwnd);
-        }
-
-        Activate();
-    }
-
-    private const int SwRestore = 9;
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsIconic(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 }
