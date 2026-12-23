@@ -37,12 +37,13 @@ public sealed partial class MainViewModel
                 StatusBannerText = Loc["ScanSourcesStatus"];
             });
 
-            var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs, footageGeoMap, labelSnapshots, persistedTags) = await Task.Run(async () =>
+            var (detectedDrives, watchedRecords, allScannedLocal, uncachedLocals, cloudFiles, jobs, footageGeoMap, labelSnapshots, persistedTags, localMediaCacheMap) = await Task.Run(async () =>
             {
                 await GeocodingService.EnsureCacheLoadedAsync().ConfigureAwait(false);
                 var geoMap = await Database.LoadAllFootageGeoCacheAsync().ConfigureAwait(false);
                 var labels = await Database.LoadAllFootageLabelsAsync().ConfigureAwait(false);
                 var pTags = await Database.LoadAllPersistedTagSummariesAsync().ConfigureAwait(false);
+                var mediaCache = await Database.LoadAllLocalMediaCacheAsync().ConfigureAwait(false);
 
                 var drives = Scanner.GetDetectedRemovableDrives();
                 var watched = await Database.GetWatchedFoldersAsync().ConfigureAwait(false);
@@ -96,11 +97,11 @@ public sealed partial class MainViewModel
                     }
                 }
 
-                return (drives, watched, locals, needHash, cFiles, dbJobs, geoMap, labels, pTags);
+                return (drives, watched, locals, needHash, cFiles, dbJobs, geoMap, labels, pTags, mediaCache);
             }, scanToken).ConfigureAwait(false);
 
             var initialUnified = await Task.Run(
-                () => BuildAndHydrateCatalogAsync(allScannedLocal, cloudFiles, jobs, footageGeoMap, labelSnapshots, detectedDrives, watchedRecords),
+                () => BuildAndHydrateCatalogAsync(allScannedLocal, cloudFiles, jobs, footageGeoMap, labelSnapshots, localMediaCacheMap, detectedDrives, watchedRecords),
                 scanToken).ConfigureAwait(false);
 
             HookSelectionListeners(initialUnified);
@@ -143,6 +144,7 @@ public sealed partial class MainViewModel
                         jobs,
                         footageGeoMap,
                         refreshedLabels,
+                        localMediaCacheMap,
                         detectedDrives,
                         watchedRecords).ConfigureAwait(false);
                 }, scanToken).ConfigureAwait(false);
@@ -184,19 +186,41 @@ public sealed partial class MainViewModel
         List<UploadJobRecord> jobs,
         Dictionary<string, (double Latitude, double Longitude, string LocationName)> footageGeoMap,
         List<FootageLabelSnapshot> labelSnapshots,
+        Dictionary<(string VolumeId, string RelativePath), SkyVault.Core.Data.LocalMediaCacheEntry> localMediaCacheMap,
         List<RemovableDriveSummary> detectedDrives,
         List<WatchedFolderRecord> watchedRecords)
     {
         var cat = ComparisonEngine.BuildUnifiedCatalog(allScannedLocal, cloudFiles, jobs);
         foreach (var item in cat)
         {
+            // 1. Instant hydration from SQLite local_media_cache (dimensions, duration, cached thumbnail)
+            if (!string.IsNullOrWhiteSpace(item.LocalVolumeId) &&
+                !string.IsNullOrWhiteSpace(item.LocalRelativePath) &&
+                localMediaCacheMap.TryGetValue((item.LocalVolumeId, item.LocalRelativePath), out var cachedMedia) &&
+                cachedMedia.SizeBytes == item.SizeBytes &&
+                cachedMedia.LastWriteUtcTicks == item.LocalLastWriteUtcTicks)
+            {
+                if (item.Width <= 0 && cachedMedia.Width > 0) item.Width = cachedMedia.Width;
+                if (item.Height <= 0 && cachedMedia.Height > 0) item.Height = cachedMedia.Height;
+                if (item.DurationMs <= 0 && cachedMedia.DurationMs > 0) item.DurationMs = cachedMedia.DurationMs;
+                if (string.IsNullOrWhiteSpace(item.ThumbnailPath) &&
+                    ThumbnailCachePathResolver.IsValidCachedThumbnailFile(cachedMedia.ThumbnailPath, deleteIfCorrupt: true))
+                {
+                    item.ThumbnailPath = cachedMedia.ThumbnailPath;
+                }
+            }
+
+            // 2. Validate existing ThumbnailPath (e.g. cloud_files cache) so 0-byte or deleted files never render blank
+            if (!string.IsNullOrWhiteSpace(item.ThumbnailPath) &&
+                !ThumbnailCachePathResolver.IsValidCachedThumbnailFile(item.ThumbnailPath, deleteIfCorrupt: false))
+            {
+                item.ThumbnailPath = null;
+            }
+
+            // 3. Resolve from source-drive .skyvault-cache\thumbs\ or app-local LocalThumbs
             if (string.IsNullOrWhiteSpace(item.ThumbnailPath))
             {
-                item.ThumbnailPath = ThumbnailService.TryResolveCachedThumbnail(
-                    item.Md5Checksum ?? item.CloudMd5Checksum,
-                    item.CloudFileId,
-                    item.FileName,
-                    item.SizeBytes);
+                item.ThumbnailPath = ThumbnailService.TryResolveCachedThumbnail(item);
             }
         }
 

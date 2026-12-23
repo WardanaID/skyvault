@@ -95,6 +95,19 @@ public sealed partial class SkyVaultDatabase
                 PRIMARY KEY (VolumeId, RelativePath)
             );
 
+            CREATE TABLE IF NOT EXISTS local_media_cache (
+                VolumeId TEXT NOT NULL,
+                RelativePath TEXT NOT NULL,
+                SizeBytes INTEGER NOT NULL,
+                LastWriteUtcTicks INTEGER NOT NULL,
+                Width INTEGER NOT NULL DEFAULT 0,
+                Height INTEGER NOT NULL DEFAULT 0,
+                DurationMs INTEGER NOT NULL DEFAULT 0,
+                ThumbnailPath TEXT,
+                UpdatedUtc TEXT NOT NULL,
+                PRIMARY KEY (VolumeId, RelativePath)
+            );
+
             CREATE TABLE IF NOT EXISTS upload_jobs (
                 JobId TEXT PRIMARY KEY,
                 FileName TEXT NOT NULL,

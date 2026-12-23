@@ -58,19 +58,7 @@ public sealed class FilePathToImageSourceConverter : IValueConverter
             return null;
         }
 
-        try
-        {
-            var bmp = new BitmapImage
-            {
-                DecodePixelWidth = 360
-            };
-            bmp.UriSource = new Uri(path, UriKind.Absolute);
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
+        return Services.ThumbnailBitmapCache.Shared.GetOrCreate(path);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>

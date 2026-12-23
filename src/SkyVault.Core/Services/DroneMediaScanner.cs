@@ -29,6 +29,7 @@ public sealed class DroneMediaScanner
         "$RECYCLE.BIN", "System Volume Information", ".Trash", ".Spotlight-V100", "FOUND.000",
         "SteamLibrary", "SteamApps", "Android", "LOST.DIR", "Windows", "Program Files",
         "Program Files (x86)", "ProgramData", "AppData", "node_modules", ".git", ".vs",
+        ".skyvault-cache",
         "AUXF", "MISC", "Alarms", "Audiobooks", "Notifications", "Podcasts", "Ringtones", "Music"
     };
 

@@ -235,6 +235,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsQueuePaused = true;
         try { _workerCts.Cancel(); } catch { }
         try { _copyCts?.Cancel(); } catch { }
+        try { _localThumbWorkersCts?.Cancel(); } catch { }
     }
 
     public void RaiseToast(string message)

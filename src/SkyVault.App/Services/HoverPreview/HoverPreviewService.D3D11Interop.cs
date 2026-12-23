@@ -6,10 +6,8 @@ using WinRT;
 
 namespace SkyVault.App.Services;
 
-public sealed partial class HoverPreviewService
+internal sealed unsafe class D3D11OffscreenSurface : IDisposable
 {
-    private sealed unsafe class D3D11OffscreenSurface : IDisposable
-    {
         private static readonly Guid IID_IDXGISurface = new("cafcb56c-6ac3-4889-bf47-9e23bbd260ec");
 
         private readonly int _width;
@@ -195,5 +193,4 @@ public sealed partial class HoverPreviewService
         private static extern int CreateDirect3D11SurfaceFromDXGISurface(
             IntPtr dxgiSurface,
             out IntPtr graphicsSurface);
-    }
 }

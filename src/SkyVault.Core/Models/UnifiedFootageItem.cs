@@ -17,6 +17,10 @@ public partial class UnifiedFootageItem : ObservableObject
     public long SizeBytes { get; set; }
     public DateTime CaptureTimeLocal { get; set; }
     public string Md5Checksum { get; set; } = string.Empty;
+    public string? LocalVolumeId { get; set; }
+    public string? LocalRelativePath { get; set; }
+    public long LocalLastWriteUtcTicks { get; set; }
+    public string? CompanionThumbPath { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasLocalSource))]
@@ -81,10 +85,21 @@ public partial class UnifiedFootageItem : ObservableObject
 
     public bool IsHoverScrubActive => HoverScrubPercent > 0.1;
 
-    public int Width { get; set; }
-    public int Height { get; set; }
-    public long DurationMs { get; set; }
-    public double FrameRate { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ResolutionBadge))]
+    private int _width;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ResolutionBadge))]
+    private int _height;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FormattedDuration))]
+    private long _durationMs;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ResolutionBadge))]
+    private double _frameRate;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPendingUpload))]
