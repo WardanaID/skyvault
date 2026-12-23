@@ -2,6 +2,25 @@
 
 Catatan lengkap perubahan, fitur baru, dan perbaikan pada setiap rilis SkyVault.
 
+## [v1.2.2] - 2026-12-23
+
+### Performa Linimasa & Favorit Skala Besar (1.000+ Klip)
+- **Virtualisasi Tingkat Baris (*Row-Level Virtualization*) (`TimelineRowBuilder` & `TimelineCardRowControl`)**: Meratakan grup tanggal pada **Linimasa** dan **Favorit** menjadi baris header dan baris kartu berkolom tetap dengan *container recycling* (`CacheLength="1.5"`), menjaga jumlah elemen XAML aktif tetap ringan (`O(viewport)`) dan bebas jeda meski memuat 1.000+ klip dalam satu hari.
+- **Sinkronisasi Scrubber & Optimasi Render Kartu (`ThumbnailBitmapCache`, `FootageCardControl`, `SyncStatusIcon`)**: Menyelaraskan *side scrubber* tanggal dan HUD aktif langsung ke baris tervirtualisasi sambil mempertahankan posisi gulir saat mengubah ukuran jendela/kolom, menambahkan *bounded LRU RAM cache* (220 `BitmapImage`, decode 320px fisik), menghapus kebocoran referensi UI kartu, serta mencegah *rebuild* SVG `SyncStatusIcon` yang berulang saat *recycle*.
+
+### Cache Thumbnail Lokal di Drive Sumber & Ekstraksi Multi-Tier
+- **Cache Thumbnail Portabel di Drive Sumber (`ThumbnailCachePathResolver`)**: Menyimpan thumbnail folder lokal langsung di folder tersembunyi `<FolderSumber>\.skyvault-cache\thumbs\` (otomatis diabaikan oleh `DroneMediaScanner`) dengan fallback transparan ke `%LocalAppData%\SkyVault\LocalThumbs\` untuk media *read-only*/SD card, penulisan atomik, validasi header JPEG/PNG, serta pembersihan otomatis file korup/0-byte.
+- **Cache Metadata Media SQLite (`local_media_cache`)**: Menyimpan resolusi, durasi, dan path thumbnail file lokal di SQLite sehingga saat aplikasi dibuka kembali seluruh 1.000+ klip langsung tampil instan tanpa memindai ulang properti video satu per satu.
+- **Ekstraktor 4-Tier & Antrean Prioritas Viewport (`ThumbnailExtractorService` & `MainViewModel.Thumbnails`)**: Memperbaiki thumbnail yang sebelumnya gagal tampil pada klip yang sebenarnya bisa diputar melalui fallback berlapis (sidecar `.THM` → Windows Shell `ThumbnailType.Image` pada file utama → `MediaComposition` GPU / WIC `BitmapDecoder` → headless `MediaPlayer` + D3D11), dijalankan paralel dengan prioritas LIFO untuk kartu yang sedang terlihat di layar serta *self-healing* otomatis saat `ImageFailed`.
+
+### Optimasi Peta Penerbangan untuk Klaster `99+`
+- **Pemuatan Bertahap saat Scroll (*Progressive Chunking*) (`FlightMapEngine` & `FlightMapPreviewCardControl`)**: Membatasi kartu pratinjau klaster `99+` hanya merender 12 baris awal saat *hover* (bebas lag) dan otomatis memuat 16 baris berikutnya secara bertahap ketika digulir mendekati bawah atau saat tombol footer diklik, sambil tetap memastikan klip *spotlight* langsung tampil di batch awal.
+- **Kunci Klaster Ringkas & Optimasi Drawer**: Menggunakan hash SHA-256 ringkas untuk `NodeKey` klaster besar, mengintegrasikan `ThumbnailBitmapCache` + prioritas ekstraksi thumbnail pada Peta Penerbangan, serta membatasi `CacheLength="1.5"` pada drawer daftar penerbangan.
+
+### Arsitektur & Pengujian
+- **Modularisasi Basis Kode**: Memecah file besar di `SkyVault.Core`, `SkyVault.App`, kontrol WinUI reusable, dan suite pengujian ke modul domain yang ringkas (< 500 baris per file).
+- **Cakupan Pengujian**: Menambahkan pengujian unit untuk cache drive sumber, pembersihan file korup, cache SQLite `local_media_cache`, paritas virtualisasi 1.200 klip, serta *progressive batching* klaster 250 klip (**139/139 unit test lulus**).
+
 ## [v1.2.0] - 2026-12-15
 
 ### Favorit, Tag Lintas Perangkat, & Skala Tampilan
