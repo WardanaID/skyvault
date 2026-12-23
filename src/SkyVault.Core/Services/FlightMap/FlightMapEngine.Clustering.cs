@@ -1,9 +1,111 @@
+using System.Security.Cryptography;
+using System.Text;
 using SkyVault.Core.Models;
 
 namespace SkyVault.Core.Services;
 
 public static partial class FlightMapEngine
 {
+    public const int ClusterPreviewInitialBatchSize = 12;
+    public const int ClusterPreviewIncrementalBatchSize = 16;
+
+    /// <summary>
+    /// Orders cluster items for progressive preview rendering, guaranteeing that a requested
+    /// <paramref name="spotlight"/> item is always visible in the initial batch without reordering
+    /// when it already falls inside the initial batch.
+    /// </summary>
+    public static List<UnifiedFootageItem> OrderClusterItemsForProgressiveDisplay(
+        IReadOnlyList<UnifiedFootageItem>? items,
+        UnifiedFootageItem? spotlight,
+        int initialBatchSize = ClusterPreviewInitialBatchSize)
+    {
+        if (items is null || items.Count == 0)
+        {
+            return [];
+        }
+
+        int safeInitial = Math.Max(1, initialBatchSize);
+        var ordered = new List<UnifiedFootageItem>(items.Count);
+
+        int spotlightIdx = -1;
+        if (spotlight is not null)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (string.Equals(items[i].UniqueKey, spotlight.UniqueKey, StringComparison.Ordinal))
+                {
+                    spotlightIdx = i;
+                    break;
+                }
+            }
+        }
+
+        if (spotlightIdx >= safeInitial)
+        {
+            ordered.Add(items[spotlightIdx]);
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i != spotlightIdx)
+                {
+                    ordered.Add(items[i]);
+                }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                ordered.Add(items[i]);
+            }
+        }
+
+        return ordered;
+    }
+
+    /// <summary>
+    /// Computes the next exclusive item index to render for progressive scroll-triggered cluster loading.
+    /// </summary>
+    public static int ComputeNextClusterBatchEndIndex(
+        int currentRenderedCount,
+        int totalCount,
+        int initialBatchSize = ClusterPreviewInitialBatchSize,
+        int incrementalBatchSize = ClusterPreviewIncrementalBatchSize)
+    {
+        if (totalCount <= 0)
+        {
+            return 0;
+        }
+
+        int safeCurrent = Math.Clamp(currentRenderedCount, 0, totalCount);
+        if (safeCurrent >= totalCount)
+        {
+            return totalCount;
+        }
+
+        int step = safeCurrent == 0
+            ? Math.Max(1, initialBatchSize)
+            : Math.Max(1, incrementalBatchSize);
+
+        return Math.Min(totalCount, safeCurrent + step);
+    }
+
+    private static string BuildCompactClusterNodeKey(List<UnifiedFootageItem> itemsSorted)
+    {
+        var keys = itemsSorted
+            .Select(i => i.UniqueKey)
+            .OrderBy(k => k, StringComparer.Ordinal);
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string k in keys)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(k);
+            hash.AppendData(utf8);
+            hash.AppendData("|"u8);
+        }
+
+        byte[] digest = hash.GetHashAndReset();
+        return $"CLUSTER::{itemsSorted.Count}::{Convert.ToHexString(digest.AsSpan(0, 16))}";
+    }
     public static List<FlightMapNode> BuildScreenClusters(
         IReadOnlyList<UnifiedFootageItem>? mappedItems,
         double centerLat,
@@ -111,7 +213,7 @@ public static partial class FlightMapEngine
 
             string nodeKey = itemsSorted.Count == 1
                 ? $"PIN::{primary.UniqueKey}"
-                : $"CLUSTER::{string.Join("|", itemsSorted.Select(i => i.UniqueKey).OrderBy(k => k, StringComparer.Ordinal))}";
+                : BuildCompactClusterNodeKey(itemsSorted);
 
             nodes.Add(new FlightMapNode
             {

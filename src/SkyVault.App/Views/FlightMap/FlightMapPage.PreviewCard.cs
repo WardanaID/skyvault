@@ -12,6 +12,11 @@ namespace SkyVault.App.Views;
 
 public sealed partial class FlightMapPage
 {
+    private const double ClusterScrollLoadThresholdPx = 84.0;
+    private List<UnifiedFootageItem> _activeClusterOrderedItems = [];
+    private int _renderedClusterRowCount;
+    private bool _isAppendingClusterBatch;
+
     private void PopulatePreviewCard(FlightMapNode node, UnifiedFootageItem? spotlight)
     {
         UnsubscribeActivePreviewProperties();
@@ -50,19 +55,100 @@ public sealed partial class FlightMapPage
             FlightPreviewCard.ClusterLocationLabel.Text = locTitle;
             FlightPreviewCard.ClusterCountSubtitleLabel.Text = loc.Format("FlightMapClusterCountFormat", node.Count);
 
-            foreach (var item in node.Items)
-            {
-                var row = BuildClusterFootageRow(item, isSpotlight: item.UniqueKey == primary.UniqueKey);
-                _clusterRowBorders[item.UniqueKey] = row;
-                FlightPreviewCard.ClusterItemsContainer.Children.Add(row);
-            }
+            _activeClusterOrderedItems = FlightMapEngine.OrderClusterItemsForProgressiveDisplay(node.Items, primary);
+            _renderedClusterRowCount = 0;
+
+            // Reset scroll position to top and render only the first lightweight chunk (zero hover lag on 99+ clusters!)
+            FlightPreviewCard.ClusterScrollViewer.ChangeView(null, 0.0, null, disableAnimation: true);
+            AppendNextClusterRowBatch();
 
             UpdateClusterTelemetryBanner(primary, isLoading: primary.HasSrt && ViewModel.TryGetCachedFlightTrajectory(primary) is null);
         }
     }
 
+    private void AppendNextClusterRowBatch()
+    {
+        if (_isAppendingClusterBatch || _activeNode is not { IsCluster: true })
+        {
+            return;
+        }
+
+        int total = _activeClusterOrderedItems.Count;
+        if (_renderedClusterRowCount >= total)
+        {
+            UpdateClusterLoadMoreFooter();
+            return;
+        }
+
+        _isAppendingClusterBatch = true;
+        try
+        {
+            int nextEnd = FlightMapEngine.ComputeNextClusterBatchEndIndex(_renderedClusterRowCount, total);
+            string? spotlightKey = _spotlightItem?.UniqueKey;
+
+            for (int i = _renderedClusterRowCount; i < nextEnd; i++)
+            {
+                var item = _activeClusterOrderedItems[i];
+                var row = BuildClusterFootageRow(
+                    item,
+                    isSpotlight: string.Equals(item.UniqueKey, spotlightKey, StringComparison.Ordinal));
+                _clusterRowBorders[item.UniqueKey] = row;
+                FlightPreviewCard.ClusterItemsContainer.Children.Add(row);
+            }
+
+            _renderedClusterRowCount = nextEnd;
+            UpdateClusterLoadMoreFooter();
+        }
+        finally
+        {
+            _isAppendingClusterBatch = false;
+        }
+    }
+
+    private void UpdateClusterLoadMoreFooter()
+    {
+        int total = _activeClusterOrderedItems.Count;
+        if (_renderedClusterRowCount < total)
+        {
+            FlightPreviewCard.ClusterLoadMoreLabel.Text = ViewModel.Loc.Format(
+                "FlightMapClusterLoadedMoreFormat",
+                _renderedClusterRowCount,
+                total);
+            FlightPreviewCard.ClusterLoadMoreButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FlightPreviewCard.ClusterLoadMoreButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnClusterItemsScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_isAppendingClusterBatch ||
+            _activeNode is not { IsCluster: true } ||
+            _renderedClusterRowCount >= _activeClusterOrderedItems.Count)
+        {
+            return;
+        }
+
+        var sv = FlightPreviewCard.ClusterScrollViewer;
+        if (sv.ScrollableHeight > 0.5 && sv.VerticalOffset >= sv.ScrollableHeight - ClusterScrollLoadThresholdPx)
+        {
+            AppendNextClusterRowBatch();
+        }
+    }
+
+    private void OnClusterLoadMoreClicked(object sender, RoutedEventArgs e)
+    {
+        AppendNextClusterRowBatch();
+    }
+
     private void ClearClusterRowVisuals()
     {
+        _activeClusterOrderedItems = [];
+        _renderedClusterRowCount = 0;
+        _isAppendingClusterBatch = false;
+
         foreach (var img in _clusterRowImages)
         {
             ClearImageSource(img);
@@ -76,6 +162,7 @@ public sealed partial class FlightMapPage
         }
         _clusterRowBorders.Clear();
         FlightPreviewCard.ClusterItemsContainer.Children.Clear();
+        FlightPreviewCard.ClusterLoadMoreButton.Visibility = Visibility.Collapsed;
     }
 
     private void BindSingleFootageCard(UnifiedFootageItem item)
@@ -109,6 +196,7 @@ public sealed partial class FlightMapPage
             : FormatLatLonLabel(item.Latitude ?? 0, item.Longitude ?? 0);
 
         SetImageSourceSafe(FlightPreviewCard.SingleThumbnail, item.EffectiveThumbnailPath, decodeWidth: 360);
+        ViewModel.PrioritizeThumbnailExtraction(item);
 
         var cached = ViewModel.TryGetCachedFlightTrajectory(item);
         if (cached is not null)
@@ -190,6 +278,7 @@ public sealed partial class FlightMapPage
 
         var thumbImg = new Image { Stretch = Stretch.UniformToFill };
         SetImageSourceSafe(thumbImg, item.EffectiveThumbnailPath, decodeWidth: 160);
+        ViewModel.PrioritizeThumbnailExtraction(item);
         _clusterRowImages.Add(thumbImg);
         thumbGrid.Children.Add(thumbImg);
 

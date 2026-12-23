@@ -19,6 +19,8 @@ public sealed partial class FlightMapPreviewCardControl : UserControl
     public event RoutedEventHandler? ClosePinnedPreviewClicked;
     public event PointerEventHandler? InteractiveHandPointerEntered;
     public event PointerEventHandler? InteractiveHandPointerExited;
+    public event EventHandler<ScrollViewerViewChangedEventArgs>? ClusterItemsScrollViewChanged;
+    public event RoutedEventHandler? ClusterLoadMoreClicked;
 
     internal StackPanel SingleFootagePanel => SingleFootagePreviewPanel;
     internal Grid SingleThumbHost => SingleThumbContainer;
@@ -44,7 +46,10 @@ public sealed partial class FlightMapPreviewCardControl : UserControl
     internal Button ZoomClusterButton => ZoomClusterBtn;
     internal StackPanel ClusterTrajectoryLoading => ClusterTrajectoryLoadingPanel;
     internal TextBlock ClusterTrajectorySummaryLabel => ClusterTrajectorySummaryText;
+    internal ScrollViewer ClusterScrollViewer => ClusterItemsScrollViewer;
     internal StackPanel ClusterItemsContainer => ClusterItemsStack;
+    internal Button ClusterLoadMoreButton => ClusterLoadMoreBtn;
+    internal TextBlock ClusterLoadMoreLabel => ClusterLoadMoreText;
 
     public FlightMapPreviewCardControl()
     {
@@ -93,4 +98,10 @@ public sealed partial class FlightMapPreviewCardControl : UserControl
 
     private void OnInteractiveHandPointerExited(object sender, PointerRoutedEventArgs e) =>
         InteractiveHandPointerExited?.Invoke(sender, e);
+
+    private void OnClusterItemsScrollViewerViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) =>
+        ClusterItemsScrollViewChanged?.Invoke(sender, e);
+
+    private void OnClusterLoadMoreClicked(object sender, RoutedEventArgs e) =>
+        ClusterLoadMoreClicked?.Invoke(sender, e);
 }

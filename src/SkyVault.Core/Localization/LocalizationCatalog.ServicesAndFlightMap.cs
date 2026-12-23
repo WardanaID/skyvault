@@ -74,6 +74,7 @@ internal static partial class LocalizationCatalog
         t["FlightMapBtnFocusPath"] = ("Fokus Lintasan", "Focus Path");
         t["FlightMapBtnZoomCluster"] = ("Perbesar Area", "Zoom Into Area");
         t["FlightMapClusterCountFormat"] = ("{0} footage terkait", "{0} related clips");
+        t["FlightMapClusterLoadedMoreFormat"] = ("Menampilkan {0} dari {1} • Gulir untuk muat lainnya", "Showing {0} of {1} • Scroll to load more");
         t["FlightMapHoverHint"] = ("Arahkan mouse ke titik untuk melihat animasi lintasan & footage terkait", "Hover over any point to preview animated flight path & related footage");
         t["FlightMapPinnedHint"] = ("Titik disematkan • Klik latar peta untuk melepas", "Point pinned • Click map background to unpin");
         t["FlightMapLegendSynced"] = ("SD + Cloud", "SD + Cloud");

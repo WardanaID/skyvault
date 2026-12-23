@@ -352,4 +352,44 @@ public sealed class FlightMapEngineTests
         // Reject tiny/corrupt buffer
         Assert.False(FlightMapEngine.IsValidRasterTileBytes(new byte[16]));
     }
+
+    [Fact]
+    public void ClusterProgressiveBatching_CapsInitialHoverRowsAndAdvancesInChunks()
+    {
+        var items = new List<UnifiedFootageItem>(250);
+        for (int i = 0; i < 250; i++)
+        {
+            items.Add(new UnifiedFootageItem
+            {
+                UniqueKey = $"LOCAL::clip_{i:D4}",
+                FileName = $"DJI_{i:D4}.MP4",
+                Latitude = -8.8480 + (i * 0.000001),
+                Longitude = 115.1600 + (i * 0.000001),
+                CaptureTimeLocal = new DateTime(2026, 12, 1, 10, 0, 0).AddMinutes(-i)
+            });
+        }
+
+        // Verify compact deterministic cluster NodeKey (does not concatenate 250 keys into a giant string)
+        var nodes = FlightMapEngine.BuildScreenClusters(items, -8.8480, 115.1600, zoom: 11.0, viewportWidth: 1200, viewportHeight: 800);
+        Assert.Single(nodes);
+        Assert.Equal(250, nodes[0].Count);
+        Assert.True(nodes[0].NodeKey.Length < 64, $"Expected compact cluster key, got length {nodes[0].NodeKey.Length}");
+
+        // Initial hover batch should be capped to ClusterPreviewInitialBatchSize (12), then +16 per scroll chunk
+        int batch1 = FlightMapEngine.ComputeNextClusterBatchEndIndex(0, 250);
+        Assert.Equal(FlightMapEngine.ClusterPreviewInitialBatchSize, batch1);
+
+        int batch2 = FlightMapEngine.ComputeNextClusterBatchEndIndex(batch1, 250);
+        Assert.Equal(batch1 + FlightMapEngine.ClusterPreviewIncrementalBatchSize, batch2);
+
+        int finalBatch = FlightMapEngine.ComputeNextClusterBatchEndIndex(245, 250);
+        Assert.Equal(250, finalBatch);
+
+        // When spotlight item is deep in the list (e.g. index 120), it is promoted to index 0 while preserving all items
+        var deepSpotlight = items[120];
+        var ordered = FlightMapEngine.OrderClusterItemsForProgressiveDisplay(items, deepSpotlight);
+        Assert.Equal(250, ordered.Count);
+        Assert.Equal(deepSpotlight.UniqueKey, ordered[0].UniqueKey);
+        Assert.Equal(250, ordered.Select(x => x.UniqueKey).Distinct(StringComparer.Ordinal).Count());
+    }
 }

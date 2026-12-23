@@ -175,6 +175,8 @@ public sealed partial class FlightMapPage : Page
         FlightPreviewCard.ClosePinnedPreviewClicked += OnClosePinnedPreviewClicked;
         FlightPreviewCard.InteractiveHandPointerEntered += OnInteractiveHandPointerEntered;
         FlightPreviewCard.InteractiveHandPointerExited += OnInteractiveHandPointerExited;
+        FlightPreviewCard.ClusterItemsScrollViewChanged += OnClusterItemsScrollViewChanged;
+        FlightPreviewCard.ClusterLoadMoreClicked += OnClusterLoadMoreClicked;
 
         FlightListDrawer.CloseRequested += OnCloseFlightListDrawerClicked;
         FlightListDrawer.ItemPointerEntered += OnDrawerItemPointerEntered;
@@ -297,7 +299,7 @@ public sealed partial class FlightMapPage : Page
 
     private static void SetImageSourceSafe(Image target, string? path, int decodeWidth)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path))
         {
             ClearImageSource(target);
             return;
@@ -308,17 +310,15 @@ public sealed partial class FlightMapPage : Page
             return;
         }
 
-        try
+        var cachedBmp = ThumbnailBitmapCache.Shared.GetOrCreate(path);
+        if (cachedBmp is not null)
         {
-            var bmp = new BitmapImage { DecodePixelWidth = decodeWidth };
-            bmp.UriSource = new Uri(path, UriKind.Absolute);
-            target.Source = bmp;
+            target.Source = cachedBmp;
             target.Tag = path;
+            return;
         }
-        catch
-        {
-            ClearImageSource(target);
-        }
+
+        ClearImageSource(target);
     }
 
     private static void ClearImageSource(Image target)

@@ -347,9 +347,31 @@
                     </Grid>
                 </Border>
 
-                <!-- Related Footage Scrollable List -->
-                <ScrollViewer MaxHeight="264" VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="ClusterItemsStack" Spacing="6" Padding="0,0,4,0" />
+                <!-- Related Footage Scrollable List (Progressive Scroll Chunking for 99+ Clusters) -->
+                <ScrollViewer x:Name="ClusterItemsScrollViewer"
+                              MaxHeight="264"
+                              VerticalScrollBarVisibility="Auto"
+                              ViewChanged="OnClusterItemsScrollViewerViewChanged">
+                    <StackPanel Spacing="6" Padding="0,0,4,0">
+                        <StackPanel x:Name="ClusterItemsStack" Spacing="6" />
+
+                        <Button x:Name="ClusterLoadMoreBtn"
+                                Visibility="Collapsed"
+                                HorizontalAlignment="Stretch"
+                                Padding="8,5"
+                                CornerRadius="8"
+                                Background="{ThemeResource VaultHudSubCardBrush}"
+                                BorderBrush="{ThemeResource VaultCardBorderBrush}"
+                                BorderThickness="1"
+                                Click="OnClusterLoadMoreClicked">
+                            <TextBlock x:Name="ClusterLoadMoreText"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{ThemeResource VaultAccentBrush}"
+                                       TextAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                        </Button>
+                    </StackPanel>
                 </ScrollViewer>
 
                 <TextBlock Text="{x:Bind ViewModel.Loc.FlightMapHoverRowHint, Mode=OneWay}"
