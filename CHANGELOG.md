@@ -2,6 +2,13 @@
 
 Catatan lengkap perubahan, fitur baru, dan perbaikan pada setiap rilis SkyVault.
 
+## [v1.2.3] - 2026-12-23
+
+### Perbaikan Pembaruan Aplikasi (In-App Updater)
+- **Perbaikan Error Kode Keluar 5 (*Access Denied*) pada Instalasi All-Users (`HKLM`)**: `AppUpdateService` kini mendeteksi instalasi All-Users di registry `HKLM` (termasuk direktori kustom di luar `Program Files`) serta izin tulis folder tujuan, lalu meneruskan `/ALLUSERS` atau `/CURRENTUSER` secara eksplisit bersama elevasi UAC bila diperlukan.
+- **Konfigurasi Override Installer (`SkyVault.iss`)**: Menambahkan `commandline` pada `PrivilegesRequiredOverridesAllowed=dialog commandline` agar parameter `/ALLUSERS` dan `/CURRENTUSER` diterima penuh oleh Inno Setup saat pembaruan otomatis.
+- **Pembersihan Proses Menggantung & Retry UAC Otomatis**: Memastikan proses `SkyVault.exe` berhenti penuh saat transisi update (`Environment.Exit(0)` *failsafe* + pembersihan proses target yang masih aktif), menambahkan *retry* elevasi UAC otomatis bila terjadi kode keluar `5`, serta menyimpan log ke `%LocalAppData%\SkyVault\Logs\last_failed_update_install.log` jika pemasangan gagal.
+
 ## [v1.2.2] - 2026-12-23
 
 ### Performa Linimasa & Favorit Skala Besar (1.000+ Klip)

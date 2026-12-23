@@ -41,9 +41,9 @@ public sealed class SingleInstanceAndUpdaterTests
     [Fact]
     public void AppUpdateService_ReadsEmbeddedChangelog_AndMergesWithGitHubReleases()
     {
-        var embedded = AppUpdateService.GetEmbeddedChangelogs(new Version(1, 2, 2));
-        Assert.True(embedded.Count >= 6);
-        Assert.Equal("1.2.2", embedded[0].Version);
+        var embedded = AppUpdateService.GetEmbeddedChangelogs(new Version(1, 2, 3));
+        Assert.True(embedded.Count >= 7);
+        Assert.Equal("1.2.3", embedded[0].Version);
         Assert.True(embedded[0].IsCurrentVersion);
         Assert.False(string.IsNullOrWhiteSpace(embedded[0].BodyMarkdown));
 
@@ -64,29 +64,30 @@ public sealed class SingleInstanceAndUpdaterTests
                 "draft": true
               },
               {
-                "tag_name": "v1.2.2",
-                "name": "SkyVault v1.2.2",
+                "tag_name": "v1.2.3",
+                "name": "SkyVault v1.2.3",
                 "body": "",
-                "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.2.2",
-                "published_at": "2026-12-23T10:00:00Z",
+                "html_url": "https://github.com/WardanaID/skyvault/releases/tag/v1.2.3",
+                "published_at": "2026-12-23T10:20:00Z",
                 "draft": false
               }
             ]
             """;
 
-        var remote = AppUpdateService.ParseGitHubReleasesJson(ghReleasesJson, new Version(1, 2, 2));
+        var remote = AppUpdateService.ParseGitHubReleasesJson(ghReleasesJson, new Version(1, 2, 3));
         Assert.Equal(2, remote.Count);
         Assert.Equal("1.3.0", remote[0].Version);
 
-        var merged = AppUpdateService.MergeChangelogs(remote, embedded, new Version(1, 2, 2));
-        Assert.True(merged.Count >= 7);
+        var merged = AppUpdateService.MergeChangelogs(remote, embedded, new Version(1, 2, 3));
+        Assert.True(merged.Count >= 8);
         Assert.Equal("1.3.0", merged[0].Version);
-        Assert.Equal("1.2.2", merged[1].Version);
-        // Empty body from remote v1.2.2 should fall back to non-empty embedded body
+        Assert.Equal("1.2.3", merged[1].Version);
+        // Empty body from remote v1.2.3 should fall back to non-empty embedded body
         Assert.False(string.IsNullOrWhiteSpace(merged[1].BodyMarkdown));
 
         string fullMarkdown = AppUpdateService.BuildFullChangelogMarkdown(merged);
         Assert.Contains("SkyVault v1.3.0", fullMarkdown);
+        Assert.Contains("SkyVault v1.2.3", fullMarkdown);
         Assert.Contains("SkyVault v1.2.2", fullMarkdown);
         Assert.Contains("SkyVault v1.2.0", fullMarkdown);
         Assert.Contains("SkyVault v1.1.2", fullMarkdown);
