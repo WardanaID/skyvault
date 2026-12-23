@@ -13,8 +13,15 @@ public sealed partial class AppUpdateService
             $ErrorActionPreference = 'Stop'
 
             function Remove-TempUpdateFiles {
-                param($Cfg)
+                param($Cfg, [bool]$PreserveFailureLog = $false)
                 Start-Sleep -Milliseconds 600
+                if ($PreserveFailureLog -and $Cfg.InstallLogPath -and (Test-Path -LiteralPath $Cfg.InstallLogPath) -and $Cfg.PersistedFailureLogPath) {
+                    try {
+                        $destDir = [System.IO.Path]::GetDirectoryName($Cfg.PersistedFailureLogPath)
+                        if ($destDir) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
+                        Copy-Item -LiteralPath $Cfg.InstallLogPath -Destination $Cfg.PersistedFailureLogPath -Force -ErrorAction SilentlyContinue
+                    } catch { }
+                }
                 foreach ($p in @($Cfg.InstallerPath, $Cfg.InstallLogPath, $Cfg.ReadySignalPath, $Cfg.ConfigPath, $Cfg.ScriptPath)) {
                     if ($p -and (Test-Path -LiteralPath $p)) {
                         Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
@@ -25,33 +32,80 @@ public sealed partial class AppUpdateService
             if (-not (Test-Path -LiteralPath $ConfigPath)) { exit 1 }
             $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-            function Invoke-FallbackSilentUiInstaller {
+            function Get-SkyVaultTargetProcesses {
                 param($Cfg)
-                for ($i = 0; $i -lt 60; $i++) {
-                    $p = Get-Process -Id $Cfg.CurrentProcessId -ErrorAction SilentlyContinue
-                    if (-not $p) { break }
-                    Start-Sleep -Milliseconds 250
+                $result = @()
+                $targetExe = if ($Cfg.AppExePath) { $Cfg.AppExePath.ToLowerInvariant() } else { '' }
+                foreach ($proc in (Get-Process -Name 'SkyVault' -ErrorAction SilentlyContinue)) {
+                    if ($proc.Id -eq [int]$Cfg.CurrentProcessId) {
+                        $result += $proc
+                        continue
+                    }
+                    try {
+                        $pPath = $proc.Path
+                        if ($pPath -and $targetExe -and $pPath.ToLowerInvariant() -eq $targetExe) {
+                            $result += $proc
+                        }
+                    } catch { }
                 }
-                Start-Sleep -Milliseconds 300
-                $argsList = @(
-                    '/SILENT',
+                return $result
+            }
+
+            function Stop-LingeringSkyVaultProcesses {
+                param($Cfg)
+                $procs = Get-SkyVaultTargetProcesses -Cfg $Cfg
+                foreach ($p in $procs) {
+                    try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+                }
+                if ($procs.Count -gt 0) {
+                    Start-Sleep -Milliseconds 450
+                }
+            }
+
+            function Build-InnoArgs {
+                param($Cfg, [bool]$SilentUiFallback, [bool]$UseAllUsers)
+                $modeArg = if ($SilentUiFallback) { '/SILENT' } else { '/VERYSILENT' }
+                $scopeArg = if ($UseAllUsers) { '/ALLUSERS' } else { '/CURRENTUSER' }
+                $list = @(
+                    $modeArg,
                     '/SUPPRESSMSGBOXES',
                     '/NORESTART',
                     '/SP-',
                     '/CLOSEAPPLICATIONS',
+                    $scopeArg,
                     "/DIR=""$($Cfg.TargetDir)"""
                 )
+                if (-not $SilentUiFallback -and $Cfg.InstallLogPath) {
+                    $list += "/LOG=""$($Cfg.InstallLogPath)"""
+                }
+                return $list
+            }
+
+            function Invoke-FallbackSilentUiInstaller {
+                param($Cfg)
+                for ($i = 0; $i -lt 30; $i++) {
+                    $running = Get-SkyVaultTargetProcesses -Cfg $Cfg
+                    if ($running.Count -eq 0) { break }
+                    Start-Sleep -Milliseconds 200
+                }
+                Stop-LingeringSkyVaultProcesses -Cfg $Cfg
+                $useAdmin = [bool]$Cfg.NeedsElevation -or [bool]$Cfg.IsAllUsersInstall
+                $argsList = Build-InnoArgs -Cfg $Cfg -SilentUiFallback $true -UseAllUsers $useAdmin
                 try {
-                    if ($Cfg.NeedsElevation) {
+                    if ($useAdmin) {
                         Start-Process -FilePath $Cfg.InstallerPath -ArgumentList $argsList -Verb RunAs -Wait
                     } else {
-                        Start-Process -FilePath $Cfg.InstallerPath -ArgumentList $argsList -Wait
+                        $proc = Start-Process -FilePath $Cfg.InstallerPath -ArgumentList $argsList -Wait -PassThru
+                        if ($null -ne $proc -and $proc.ExitCode -eq 5) {
+                            $elevArgs = Build-InnoArgs -Cfg $Cfg -SilentUiFallback $true -UseAllUsers $true
+                            Start-Process -FilePath $Cfg.InstallerPath -ArgumentList $elevArgs -Verb RunAs -Wait
+                        }
                     }
                 } catch { }
                 if (Test-Path -LiteralPath $Cfg.AppExePath) {
                     Start-Process -FilePath $Cfg.AppExePath -ArgumentList '--post-update' -WorkingDirectory $Cfg.TargetDir
                 }
-                Remove-TempUpdateFiles -Cfg $Cfg
+                Remove-TempUpdateFiles -Cfg $Cfg -PreserveFailureLog $false
             }
 
             try {
@@ -218,6 +272,8 @@ public sealed partial class AppUpdateService
                 RelaunchTicks = 0
                 Finished = $false
                 HasError = $false
+                TriedElevated = ([bool]$cfg.NeedsElevation -or [bool]$cfg.IsAllUsersInstall)
+                UseElevationNext = ([bool]$cfg.NeedsElevation -or [bool]$cfg.IsAllUsersInstall)
             })
 
             function Set-UiProgress {
@@ -236,7 +292,7 @@ public sealed partial class AppUpdateService
                 $errorText.Text = $Message
                 $errorPanel.Visibility = 'Visible'
                 $mainProgressBar.IsIndeterminate = $false
-                $window.Height = 382
+                $window.Height = 388
             }
 
             $closeBtn.Add_Click({
@@ -272,10 +328,13 @@ public sealed partial class AppUpdateService
                 try {
                     if ($state.Phase -eq 'WaitExit') {
                         $state.WaitTicks++
-                        $proc = Get-Process -Id $cfg.CurrentProcessId -ErrorAction SilentlyContinue
-                        if (-not $proc -or $state.WaitTicks -ge 100) {
+                        $running = Get-SkyVaultTargetProcesses -Cfg $cfg
+                        if ($running.Count -eq 0 -or $state.WaitTicks -ge 35) {
+                            if ($running.Count -gt 0) {
+                                Stop-LingeringSkyVaultProcesses -Cfg $cfg
+                            }
                             $state.Phase = 'StartInstaller'
-                            Set-UiProgress -Pct 66 -Stage $(if ($cfg.NeedsElevation) { $cfg.StageWaitingUac } else { $cfg.StageInstalling })
+                            Set-UiProgress -Pct 66 -Stage $(if ($state.UseElevationNext) { $cfg.StageWaitingUac } else { $cfg.StageInstalling })
                         } else {
                             $pct = [Math]::Min(65, 62 + ($state.WaitTicks * 0.15))
                             Set-UiProgress -Pct $pct -Stage $cfg.StageWaitingExit
@@ -284,17 +343,16 @@ public sealed partial class AppUpdateService
                     }
 
                     if ($state.Phase -eq 'StartInstaller') {
-                        $argsList = @(
-                            '/VERYSILENT',
-                            '/SUPPRESSMSGBOXES',
-                            '/NORESTART',
-                            '/SP-',
-                            '/CLOSEAPPLICATIONS',
-                            "/DIR=""$($cfg.TargetDir)""",
-                            "/LOG=""$($cfg.InstallLogPath)"""
-                        )
+                        $useElev = [bool]$state.UseElevationNext
+                        $state.TriedElevated = $state.TriedElevated -or $useElev
+                        $state.LastLogOffset = [long]0
+                        $state.ExtractedCount = 0
+                        if ($cfg.InstallLogPath -and (Test-Path -LiteralPath $cfg.InstallLogPath)) {
+                            Remove-Item -LiteralPath $cfg.InstallLogPath -Force -ErrorAction SilentlyContinue
+                        }
+                        $argsList = Build-InnoArgs -Cfg $cfg -SilentUiFallback $false -UseAllUsers $useElev
                         try {
-                            if ($cfg.NeedsElevation) {
+                            if ($useElev) {
                                 $state.InstallerProcess = Start-Process -FilePath $cfg.InstallerPath -ArgumentList $argsList -Verb RunAs -PassThru
                             } else {
                                 $state.InstallerProcess = Start-Process -FilePath $cfg.InstallerPath -ArgumentList $argsList -PassThru
@@ -356,6 +414,12 @@ public sealed partial class AppUpdateService
                                     Start-Process -FilePath $cfg.AppExePath -ArgumentList '--post-update' -WorkingDirectory $cfg.TargetDir
                                 }
                                 $state.Phase = 'Relaunching'
+                            } elseif ($exitCode -eq 5 -and -not $state.TriedElevated) {
+                                # Automatic UAC elevation retry when Inno Setup hits Access Denied (e.g. HKLM All-Users install in custom folder)
+                                Stop-LingeringSkyVaultProcesses -Cfg $cfg
+                                $state.UseElevationNext = $true
+                                $state.Phase = 'StartInstaller'
+                                Set-UiProgress -Pct 66 -Stage $cfg.StageWaitingUac
                             } else {
                                 $timer.Stop()
                                 $msg = [string]::Format($cfg.StageFailedFormat, $exitCode)
@@ -392,7 +456,7 @@ public sealed partial class AppUpdateService
                 $null = $window.ShowDialog()
             } finally {
                 $timer.Stop()
-                Remove-TempUpdateFiles -Cfg $cfg
+                Remove-TempUpdateFiles -Cfg $cfg -PreserveFailureLog ([bool]$state.HasError)
             }
             """";
     }

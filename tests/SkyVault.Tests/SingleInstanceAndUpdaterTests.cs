@@ -196,6 +196,10 @@ public sealed class SingleInstanceAndUpdaterTests
             Assert.Contains("--post-update", psContent);
             Assert.Contains("/LOG=", psContent);
             Assert.Contains("/SILENT", psContent); // Fallback visible Inno Setup progress dialog
+            Assert.Contains("/ALLUSERS", psContent);
+            Assert.Contains("/CURRENTUSER", psContent);
+            Assert.Contains("Stop-LingeringSkyVaultProcesses", psContent);
+            Assert.Contains("exitCode -eq 5", psContent);
 
             using var cfgDoc = JsonDocument.Parse(File.ReadAllText(configPath));
             var root = cfgDoc.RootElement;
@@ -203,6 +207,8 @@ public sealed class SingleInstanceAndUpdaterTests
             Assert.Equal("1.2.0", root.GetProperty("TargetVersion").GetString());
             Assert.Equal(12345, root.GetProperty("CurrentProcessId").GetInt32());
             Assert.True(root.GetProperty("IsDarkTheme").GetBoolean());
+            Assert.True(root.TryGetProperty("IsAllUsersInstall", out _));
+            Assert.True(root.TryGetProperty("PersistedFailureLogPath", out _));
         }
         finally
         {

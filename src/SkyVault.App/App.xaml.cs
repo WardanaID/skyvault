@@ -72,6 +72,7 @@ public partial class App : Application
                 {
                     IsExplicitExitRequested = true;
                     CleanupServices();
+                    _ = Task.Delay(1500).ContinueWith(_ => Environment.Exit(0));
                     MainAppWindow?.Close();
                     Exit();
                 });

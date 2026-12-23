@@ -250,6 +250,9 @@ public sealed partial class UpdateProgressWindow : Window
             App.IsExplicitExitRequested = true;
             (Application.Current as App)?.CleanupServices();
 
+            // Guarantee process termination so lingering WinUI/COM threads cannot keep SkyVault.exe locked during Inno Setup
+            _ = Task.Delay(1200).ContinueWith(_ => Environment.Exit(0));
+
             Close();
             App.MainAppWindow?.Close();
             Application.Current.Exit();
