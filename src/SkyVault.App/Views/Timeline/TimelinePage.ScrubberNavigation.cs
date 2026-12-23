@@ -9,13 +9,13 @@ namespace SkyVault.App.Views;
 public sealed partial class TimelinePage
 {
     private bool _virtualizedAlignQueued;
-    private int _pendingVirtualizedTargetIndex = -1;
+    private int _pendingVirtualizedTargetRowIndex = -1;
     private double _pendingVirtualizedDesiredTopPx;
 
     private (int GroupIndex, double NormalizedRatio) MeasureViewportGroupAndRatio()
     {
         int groupCount = ViewModel.TimelineGroups.Count;
-        if (groupCount <= 0)
+        if (groupCount <= 0 || !_rowProjection.HasRows)
         {
             return (0, 0.0);
         }
@@ -47,28 +47,29 @@ public sealed partial class TimelinePage
             stackPanel.FirstVisibleIndex >= 0 &&
             stackPanel.LastVisibleIndex >= stackPanel.FirstVisibleIndex)
         {
-            int first = Math.Max(0, stackPanel.FirstVisibleIndex);
-            int last = Math.Min(groupCount - 1, stackPanel.LastVisibleIndex);
+            int rowCount = _rowProjection.Rows.Count;
+            int first = Math.Clamp(stackPanel.FirstVisibleIndex, 0, rowCount - 1);
+            int last = Math.Clamp(stackPanel.LastVisibleIndex, first, rowCount - 1);
 
-            int bestIdx = first;
+            int bestRowIdx = first;
             double bestDistance = double.PositiveInfinity;
-            double matchedIntraFraction = 0.0;
+            double matchedFractionWithinRow = 0.0;
 
-            for (int i = first; i <= last; i++)
+            for (int r = first; r <= last; r++)
             {
-                if (TimelineListView.ContainerFromIndex(i) is not FrameworkElement container)
+                if (TimelineListView.ContainerFromIndex(r) is not FrameworkElement container)
                 {
                     continue;
                 }
 
                 double topY = container.TransformToVisual(TimelineListView).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-                double spanH = Math.Max(1.0, container.ActualHeight + TimelineScrubberCalculator.GroupItemBottomMargin);
+                double spanH = Math.Max(1.0, container.ActualHeight);
                 double bottomY = topY + spanH;
 
                 if (focusY >= topY && focusY <= bottomY)
                 {
-                    bestIdx = i;
-                    matchedIntraFraction = Math.Clamp((focusY - topY) / spanH, 0.0, 1.0);
+                    bestRowIdx = r;
+                    matchedFractionWithinRow = Math.Clamp((focusY - topY) / spanH, 0.0, 1.0);
                     bestDistance = 0.0;
                     break;
                 }
@@ -77,17 +78,28 @@ public sealed partial class TimelinePage
                 if (dist < bestDistance)
                 {
                     bestDistance = dist;
-                    bestIdx = i;
-                    matchedIntraFraction = focusY < topY ? 0.0 : 1.0;
+                    bestRowIdx = r;
+                    matchedFractionWithinRow = focusY < topY ? 0.0 : 1.0;
                 }
             }
 
+            var matchedRow = _rowProjection.Rows[bestRowIdx];
+            int groupIdx = Math.Clamp(matchedRow.GroupIndex, 0, groupCount - 1);
+            double groupHeightPx = groupIdx < _scrubberLayout.GroupSpans.Count
+                ? _scrubberLayout.GroupSpans[groupIdx].HeightPx
+                : TimelineScrubberCalculator.ComputeGroupHeight(matchedRow.Group.Items.Count, _rowProjection.Columns, _rowProjection.CardHeight);
+
+            double intraGroupFraction = TimelineRowBuilder.ComputeIntraGroupFractionForRow(
+                matchedRow,
+                matchedFractionWithinRow,
+                groupHeightPx);
+
             double exactRatio = TimelineScrubberCalculator.ComputeNormalizedRatioForGroupOffset(
                 _scrubberLayout,
-                bestIdx,
-                matchedIntraFraction);
+                groupIdx,
+                intraGroupFraction);
 
-            return (bestIdx, exactRatio);
+            return (groupIdx, exactRatio);
         }
 
         var fallback = TimelineScrubberCalculator.ResolveAtRatio(_scrubberLayout, rawScrollFraction);
@@ -102,7 +114,7 @@ public sealed partial class TimelinePage
 
     private void OnScrubberScrubRequested(object? sender, double ratio)
     {
-        if (!_scrubberLayout.HasGroups || ViewModel.TimelineGroups.Count == 0)
+        if (!_scrubberLayout.HasGroups || !_rowProjection.HasRows || ViewModel.TimelineGroups.Count == 0)
         {
             return;
         }
@@ -118,7 +130,7 @@ public sealed partial class TimelinePage
         TimelineScrubber.SetActiveBadgeText(badgeText);
 
         UpdateOnScreenTimelineHud(group, showAnimated: true, restartHideTimer: !TimelineScrubber.IsScrubbing);
-        ScrollTimelineListToTarget(target, group);
+        ScrollTimelineListToTarget(target);
     }
 
     private void OnScrubberScrubCompleted(object? sender, EventArgs e)
@@ -147,33 +159,35 @@ public sealed partial class TimelinePage
         _timelineScrollViewer.ChangeView(null, targetOffset, null, disableAnimation: false);
     }
 
-    private void ScrollTimelineListToTarget(TimelineScrubTarget target, DateTimelineGroup group)
+    private void ScrollTimelineListToTarget(TimelineScrubTarget target)
     {
         EnsureTimelineScrollViewerHooked();
+        if (!_rowProjection.HasRows) return;
+
         _suppressScrollSync = true;
         try
         {
             if (target.NormalizedRatio <= 0.001)
             {
-                _pendingVirtualizedTargetIndex = -1;
+                _pendingVirtualizedTargetRowIndex = -1;
                 if (_timelineScrollViewer is not null)
                 {
                     _timelineScrollViewer.ChangeView(null, 0.0, null, disableAnimation: true);
                 }
                 else
                 {
-                    TimelineListView.ScrollIntoView(ViewModel.TimelineGroups[0], ScrollIntoViewAlignment.Leading);
+                    TimelineListView.ScrollIntoView(_rowProjection.Rows[0], ScrollIntoViewAlignment.Leading);
                 }
                 return;
             }
 
             if (target.NormalizedRatio >= 0.999)
             {
-                _pendingVirtualizedTargetIndex = -1;
-                int lastIdx = ViewModel.TimelineGroups.Count - 1;
-                if (TimelineListView.ContainerFromIndex(lastIdx) is null)
+                _pendingVirtualizedTargetRowIndex = -1;
+                int lastRowIdx = _rowProjection.Rows.Count - 1;
+                if (TimelineListView.ContainerFromIndex(lastRowIdx) is null)
                 {
-                    TimelineListView.ScrollIntoView(ViewModel.TimelineGroups[lastIdx], ScrollIntoViewAlignment.Default);
+                    TimelineListView.ScrollIntoView(_rowProjection.Rows[lastRowIdx], ScrollIntoViewAlignment.Default);
                 }
                 if (_timelineScrollViewer is not null && _timelineScrollViewer.ScrollableHeight > 0)
                 {
@@ -182,14 +196,16 @@ public sealed partial class TimelinePage
                 return;
             }
 
-            double viewportH = TimelineListView.ActualHeight > 0 ? TimelineListView.ActualHeight : 600.0;
-            double focusY = target.NormalizedRatio * viewportH;
-            double desiredTopInViewport = focusY - target.IntraGroupOffsetPx;
+            int targetRowIdx = TimelineRowBuilder.ResolveRowIndexForScrubTarget(_rowProjection, target);
+            var targetRow = _rowProjection.Rows[targetRowIdx];
 
-            if (TimelineListView.ContainerFromIndex(target.GroupIndex) is UIElement realizedContainer &&
+            double viewportH = TimelineListView.ActualHeight > 0 ? TimelineListView.ActualHeight : 600.0;
+            double desiredTopInViewport = Math.Clamp(target.NormalizedRatio * viewportH * 0.25, 0.0, viewportH * 0.35);
+
+            if (TimelineListView.ContainerFromIndex(targetRowIdx) is UIElement realizedContainer &&
                 _timelineScrollViewer is not null)
             {
-                _pendingVirtualizedTargetIndex = -1;
+                _pendingVirtualizedTargetRowIndex = -1;
                 double currentTop = realizedContainer
                     .TransformToVisual(TimelineListView)
                     .TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
@@ -206,9 +222,9 @@ public sealed partial class TimelinePage
             }
             else
             {
-                _pendingVirtualizedTargetIndex = target.GroupIndex;
+                _pendingVirtualizedTargetRowIndex = targetRowIdx;
                 _pendingVirtualizedDesiredTopPx = desiredTopInViewport;
-                TimelineListView.ScrollIntoView(group, ScrollIntoViewAlignment.Leading);
+                TimelineListView.ScrollIntoView(targetRow, ScrollIntoViewAlignment.Leading);
                 QueuePendingVirtualizedAlignment();
             }
         }
@@ -233,18 +249,18 @@ public sealed partial class TimelinePage
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             _virtualizedAlignQueued = false;
-            if (_pendingVirtualizedTargetIndex < 0 ||
-                _pendingVirtualizedTargetIndex >= ViewModel.TimelineGroups.Count ||
+            if (_pendingVirtualizedTargetRowIndex < 0 ||
+                _pendingVirtualizedTargetRowIndex >= _rowProjection.Rows.Count ||
                 _timelineScrollViewer is null)
             {
                 return;
             }
 
-            int idx = _pendingVirtualizedTargetIndex;
+            int rowIdx = _pendingVirtualizedTargetRowIndex;
             double desiredTop = _pendingVirtualizedDesiredTopPx;
-            _pendingVirtualizedTargetIndex = -1;
+            _pendingVirtualizedTargetRowIndex = -1;
 
-            if (TimelineListView.ContainerFromIndex(idx) is not UIElement container)
+            if (TimelineListView.ContainerFromIndex(rowIdx) is not UIElement container)
             {
                 return;
             }

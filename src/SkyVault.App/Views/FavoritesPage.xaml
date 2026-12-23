@@ -7,9 +7,9 @@
     NavigationCacheMode="Enabled">
 
     <Page.Resources>
-        <Style x:Key="FavoritesGroupListViewItemStyle" TargetType="ListViewItem">
+        <Style x:Key="FavoritesRowListViewItemStyle" TargetType="ListViewItem">
             <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,0,22" />
+            <Setter Property="Margin" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Top" />
             <Setter Property="MinHeight" Value="0" />
@@ -18,12 +18,77 @@
                     <ControlTemplate TargetType="ListViewItem">
                         <ContentPresenter Content="{TemplateBinding Content}"
                                           ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
                                           HorizontalAlignment="Stretch"
                                           VerticalAlignment="Top" />
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <DataTemplate x:Key="FavoritesHeaderRowTemplate" x:DataType="models:TimelineRowEntry">
+            <Grid Margin="0,0,0,10" MinHeight="32">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <CheckBox Grid.Column="0"
+                          IsChecked="{x:Bind Group.IsGroupSelected, Mode=OneWay}"
+                          Click="OnGroupSelectClicked"
+                          Tag="{x:Bind Group}"
+                          MinWidth="32" />
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Group.DateHeader}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+
+                    <ic:SyncStatusIcon Status="{x:Bind Group.GroupSyncStatus, Mode=OneWay}"
+                                       IsRemovable="False"
+                                       CustomTooltip="{x:Bind Group.SyncTooltipText, Mode=OneWay}"
+                                       VerticalAlignment="Center" />
+
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="6"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind Group.HasLocation, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                        <ic:VaultIcon Symbol="Location" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{x:Bind Group.LocationSummary, Mode=OneWay}"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource VaultPrimaryTextBrush}"
+                                   MaxWidth="420"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   ToolTipService.ToolTip="{x:Bind Group.LocationSummary, Mode=OneWay}" />
+                        <TextBlock Text="•"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <TextBlock Text="{x:Bind Group.ClipCountText, Mode=OneWay}"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource VaultSecondaryTextBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FavoritesCardRowTemplate" x:DataType="models:TimelineRowEntry">
+            <ic:TimelineCardRowControl Row="{x:Bind}"
+                                       ColumnSpacing="14"
+                                       CardLoaded="OnFootageCardLoaded"
+                                       CardPointerEntered="OnCardPointerEntered"
+                                       CardPointerExited="OnCardPointerExited"
+                                       CardTapped="OnCardTapped" />
+        </DataTemplate>
+
+        <ic:TimelineRowTemplateSelector x:Key="FavoritesRowTemplateSelector"
+                                        HeaderTemplate="{StaticResource FavoritesHeaderRowTemplate}"
+                                        CardRowTemplate="{StaticResource FavoritesCardRowTemplate}" />
     </Page.Resources>
 
     <Grid Padding="20,12,16,0">
@@ -224,93 +289,26 @@
                 </Button>
             </StackPanel>
 
-            <!-- Grouped Favorites & Tags Footage List -->
+            <!-- Row-Virtualized Favorites & Tags Footage List -->
             <ListView x:Name="FavoritesListView"
-                      ItemsSource="{x:Bind ViewModel.FavoritesGroups, Mode=OneWay}"
                       SelectionMode="None"
                       IsItemClickEnabled="False"
-                      ItemContainerStyle="{StaticResource FavoritesGroupListViewItemStyle}"
+                      ItemContainerStyle="{StaticResource FavoritesRowListViewItemStyle}"
+                      ItemTemplateSelector="{StaticResource FavoritesRowTemplateSelector}"
                       ScrollViewer.VerticalScrollBarVisibility="Auto"
                       ScrollViewer.VerticalScrollMode="Enabled"
+                      Loaded="OnFavoritesListViewLoaded"
+                      SizeChanged="OnFavoritesListViewSizeChanged"
                       Padding="0,2,12,18"
                       Visibility="{x:Bind ViewModel.FavoritesListVisibility, Mode=OneWay}">
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel CacheLength="1.5" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
                 <ListView.ItemContainerTransitions>
                     <TransitionCollection />
                 </ListView.ItemContainerTransitions>
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="models:DateTimelineGroup">
-                        <StackPanel Spacing="10">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <CheckBox Grid.Column="0"
-                                          IsChecked="{x:Bind IsGroupSelected, Mode=OneWay}"
-                                          Click="OnGroupSelectClicked"
-                                          Tag="{x:Bind}"
-                                          MinWidth="32" />
-
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind DateHeader}"
-                                               FontSize="16"
-                                               FontWeight="SemiBold"
-                                               VerticalAlignment="Center" />
-
-                                    <ic:SyncStatusIcon Status="{x:Bind GroupSyncStatus, Mode=OneWay}"
-                                                       IsRemovable="False"
-                                                       CustomTooltip="{x:Bind SyncTooltipText, Mode=OneWay}"
-                                                       VerticalAlignment="Center" />
-
-                                    <StackPanel Orientation="Horizontal"
-                                                Spacing="6"
-                                                VerticalAlignment="Center"
-                                                Visibility="{x:Bind HasLocation, Mode=OneWay, Converter={StaticResource BoolToVis}}">
-                                        <ic:VaultIcon Symbol="Location" FontSize="13" Foreground="{ThemeResource VaultAccentBrush}" VerticalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind LocationSummary, Mode=OneWay}"
-                                                   FontSize="13"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{ThemeResource VaultPrimaryTextBrush}"
-                                                   MaxWidth="420"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center"
-                                                   ToolTipService.ToolTip="{x:Bind LocationSummary, Mode=OneWay}" />
-                                        <TextBlock Text="•"
-                                                   FontSize="12"
-                                                   Foreground="{ThemeResource VaultSecondaryTextBrush}"
-                                                   VerticalAlignment="Center" />
-                                    </StackPanel>
-
-                                    <TextBlock Text="{x:Bind ClipCountText, Mode=OneWay}"
-                                               FontSize="12"
-                                               VerticalAlignment="Center"
-                                               Foreground="{ThemeResource VaultSecondaryTextBrush}" />
-                                </StackPanel>
-                            </Grid>
-
-                            <ItemsControl ItemsSource="{x:Bind Items}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <ic:ResponsiveCardWrapPanel MinCardWidth="{Binding CardWidth}"
-                                                                    CardHeight="{Binding CardHeight}"
-                                                                    ColumnSpacing="14"
-                                                                    RowSpacing="14" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="models:UnifiedFootageItem">
-                                        <ic:FootageCardControl Item="{x:Bind}"
-                                                               CardLoaded="OnFootageCardLoaded"
-                                                               CardPointerEntered="OnCardPointerEntered"
-                                                               CardPointerExited="OnCardPointerExited"
-                                                               CardTapped="OnCardTapped" />
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
             </ListView>
 
             <!-- Bottom Floating Selection Action Bar -->

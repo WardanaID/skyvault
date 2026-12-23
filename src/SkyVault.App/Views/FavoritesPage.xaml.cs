@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SkyVault.App.Controls;
@@ -7,6 +8,7 @@ using SkyVault.App.Services;
 using SkyVault.App.ViewModels;
 using SkyVault.App.Views.Dialogs;
 using SkyVault.Core.Models;
+using SkyVault.Core.Services;
 using WinRT.Interop;
 
 namespace SkyVault.App.Views;
@@ -17,6 +19,10 @@ public sealed partial class FavoritesPage : Page
 
     private readonly bool _isPageConstructed;
     private bool _suppressFilterEvents;
+    private TimelineRowProjection _favoritesRowProjection = TimelineRowProjection.Empty;
+    private bool _favoritesRowsDirty = true;
+    private bool _favoritesRowRebuildQueued;
+    private bool _favoritesForceRowRebuild;
 
     public FavoritesPage()
     {
@@ -41,6 +47,8 @@ public sealed partial class FavoritesPage : Page
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        ViewModel.FavoritesGroups.CollectionChanged -= OnFavoritesGroupsCollectionChanged;
+        ViewModel.FavoritesGroups.CollectionChanged += OnFavoritesGroupsCollectionChanged;
         ViewModel.CatalogTags.CollectionChanged -= OnCatalogTagsCollectionChanged;
         ViewModel.CatalogTags.CollectionChanged += OnCatalogTagsCollectionChanged;
         ViewModel.Loc.PropertyChanged -= OnLocalizationPropertyChanged;
@@ -50,6 +58,7 @@ public sealed partial class FavoritesPage : Page
         SyncFilterControlsFromViewModel();
         RefreshMediaTypeComboLabels();
         RebuildTagFilterChips();
+        QueueFavoritesRowRebuild(forceRowRebuild: true);
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -59,9 +68,69 @@ public sealed partial class FavoritesPage : Page
             App.MainAppWindow.Activated -= OnHostWindowActivated;
         }
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        ViewModel.FavoritesGroups.CollectionChanged -= OnFavoritesGroupsCollectionChanged;
         ViewModel.CatalogTags.CollectionChanged -= OnCatalogTagsCollectionChanged;
         ViewModel.Loc.PropertyChanged -= OnLocalizationPropertyChanged;
         StopActiveHoverPreview();
+    }
+
+    private void OnFavoritesListViewLoaded(object sender, RoutedEventArgs e)
+    {
+        QueueFavoritesRowRebuild(forceRowRebuild: true);
+    }
+
+    private void OnFavoritesListViewSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RebuildFavoritesRowsIfNeeded(forceRowRebuild: false);
+    }
+
+    private void OnFavoritesGroupsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        _favoritesRowsDirty = true;
+        QueueFavoritesRowRebuild(forceRowRebuild: true);
+    }
+
+    private void QueueFavoritesRowRebuild(bool forceRowRebuild = false)
+    {
+        if (forceRowRebuild) _favoritesForceRowRebuild = true;
+        if (_favoritesRowRebuildQueued) return;
+
+        _favoritesRowRebuildQueued = true;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+        {
+            _favoritesRowRebuildQueued = false;
+            bool force = _favoritesForceRowRebuild;
+            _favoritesForceRowRebuild = false;
+            RebuildFavoritesRowsIfNeeded(force);
+        });
+    }
+
+    private void RebuildFavoritesRowsIfNeeded(bool forceRowRebuild)
+    {
+        if (ViewModel.IsEmptyFavoritesView || ViewModel.FavoritesGroups.Count == 0)
+        {
+            _favoritesRowProjection = TimelineRowProjection.Empty;
+            _favoritesRowsDirty = false;
+            FavoritesListView.ItemsSource = null;
+            return;
+        }
+
+        double pad = FavoritesListView.Padding.Left + FavoritesListView.Padding.Right;
+        double contentWidth = Math.Max(180.0, FavoritesListView.ActualWidth - pad);
+        int desiredCols = TimelineScrubberCalculator.ComputeColumnCount(contentWidth, ViewModel.CardWidth);
+        double desiredCardH = Math.Max(120.0, Math.Round(ViewModel.TimelineCardHeight));
+
+        bool needsRebuild = forceRowRebuild ||
+                            _favoritesRowsDirty ||
+                            !_favoritesRowProjection.HasRows ||
+                            _favoritesRowProjection.Columns != desiredCols ||
+                            Math.Abs(_favoritesRowProjection.CardHeight - desiredCardH) > 0.5;
+
+        if (!needsRebuild) return;
+
+        _favoritesRowProjection = TimelineRowBuilder.Build(ViewModel.FavoritesGroups, desiredCols, desiredCardH);
+        _favoritesRowsDirty = false;
+        FavoritesListView.ItemsSource = _favoritesRowProjection.Rows;
     }
 
     private void OnHostWindowActivated(object sender, WindowActivatedEventArgs args)
@@ -113,6 +182,12 @@ public sealed partial class FavoritesPage : Page
                 SyncFilterControlsFromViewModel();
                 RefreshMediaTypeComboLabels();
             });
+        }
+        else if (e.PropertyName is nameof(MainViewModel.CardWidth)
+                 or nameof(MainViewModel.TimelineCardHeight)
+                 or nameof(MainViewModel.IsEmptyFavoritesView))
+        {
+            ViewModel.RunOnUi(() => QueueFavoritesRowRebuild(forceRowRebuild: false));
         }
     }
 
@@ -193,10 +268,7 @@ public sealed partial class FavoritesPage : Page
 
     private void OnFootageCardLoaded(object? sender, FootageCardEventArgs e)
     {
-        if (UiScalingService.Instance.ShouldApplyTextScale)
-        {
-            UiScalingService.Instance.ApplyTextScaleToSubtree(e.CardElement);
-        }
+        // Text scaling and viewport thumbnail prioritization are handled directly inside FootageCardControl.
     }
 
     private void OnCardTapped(object? sender, FootageCardEventArgs e)

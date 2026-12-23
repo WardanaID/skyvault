@@ -13,7 +13,6 @@ namespace SkyVault.App.Views;
 public sealed partial class TimelinePage : Page
 {
     public MainViewModel ViewModel => App.ViewModel;
-    private readonly Dictionary<string, UIElement> _cardElementByUniqueKey = new(StringComparer.Ordinal);
     private readonly bool _isPageConstructed;
     private bool _suppressFilterEvents;
 
@@ -58,7 +57,7 @@ public sealed partial class TimelinePage : Page
         RefreshMediaTypeComboLabels();
         PopulateAccountFilterDropdown();
         EnsureTimelineScrollViewerHooked();
-        QueueTimelineScrubberRebuild();
+        QueueTimelineScrubberRebuild(forceRowRebuild: true);
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -133,7 +132,7 @@ public sealed partial class TimelinePage : Page
                  or nameof(MainViewModel.UiScalePercent)
                  or nameof(MainViewModel.IsEmptyTimeline))
         {
-            ViewModel.RunOnUi(QueueTimelineScrubberRebuild);
+            ViewModel.RunOnUi(() => QueueTimelineScrubberRebuild(forceRowRebuild: false));
         }
     }
 
@@ -210,11 +209,8 @@ public sealed partial class TimelinePage : Page
 
     private void OnFootageCardLoaded(object? sender, FootageCardEventArgs e)
     {
-        _cardElementByUniqueKey[e.Item.UniqueKey] = e.CardElement;
-        if (UiScalingService.Instance.ShouldApplyTextScale)
-        {
-            UiScalingService.Instance.ApplyTextScaleToSubtree(e.CardElement);
-        }
+        // Text scaling and viewport thumbnail prioritization are handled directly inside FootageCardControl
+        // without retaining detached UIElement references across container recycles.
     }
 
     private void OnCardTapped(object? sender, FootageCardEventArgs e)

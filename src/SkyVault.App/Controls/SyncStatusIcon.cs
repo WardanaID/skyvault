@@ -92,6 +92,10 @@ public sealed class SyncStatusIcon : Grid
     }
 
     private readonly StackPanel _row;
+    private bool _hasBuiltVisual;
+    private FootageSyncStatus _builtStatus;
+    private bool _builtIsRemovable;
+    private string? _lastTooltip;
 
     public SyncStatusIcon()
     {
@@ -108,14 +112,14 @@ public sealed class SyncStatusIcon : Grid
         Children.Add(_row);
         Loaded += OnControlLoaded;
         Unloaded += OnControlUnloaded;
-        RebuildVisual();
+        RebuildVisual(forceGeometryRebuild: true);
     }
 
     private void OnControlLoaded(object sender, RoutedEventArgs e)
     {
         LocalizationService.Instance.PropertyChanged -= OnLocalizationChanged;
         LocalizationService.Instance.PropertyChanged += OnLocalizationChanged;
-        RebuildVisual();
+        RebuildVisual(forceGeometryRebuild: false);
     }
 
     private void OnControlUnloaded(object sender, RoutedEventArgs e)
@@ -125,22 +129,51 @@ public sealed class SyncStatusIcon : Grid
 
     private void OnLocalizationChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        DispatcherQueue?.TryEnqueue(RebuildVisual);
+        DispatcherQueue?.TryEnqueue(() => RebuildVisual(forceGeometryRebuild: false));
     }
 
     private static void OnVisualPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is SyncStatusIcon icon)
         {
-            icon.RebuildVisual();
+            bool geometryMayHaveChanged = e.Property == StatusProperty || e.Property == IsRemovableProperty;
+            icon.RebuildVisual(forceGeometryRebuild: geometryMayHaveChanged);
         }
     }
 
-    private void RebuildVisual()
+    private void RebuildVisual(bool forceGeometryRebuild)
     {
-        _row.Children.Clear();
+        var currentStatus = Status;
+        var currentRemovable = IsRemovable;
+        var (innerSvg, innerBrush, cloudBrush, showSd, tooltip) = ResolveVisualSpec(currentStatus, currentRemovable, CloudEmail);
 
-        var (innerSvg, innerBrush, cloudBrush, showSd, tooltip) = ResolveVisualSpec(Status, IsRemovable, CloudEmail);
+        string effectiveTooltip = !string.IsNullOrWhiteSpace(CustomTooltip) ? CustomTooltip : tooltip;
+        if (!string.Equals(_lastTooltip, effectiveTooltip, StringComparison.Ordinal))
+        {
+            _lastTooltip = effectiveTooltip;
+            ToolTipService.SetToolTip(this, effectiveTooltip);
+        }
+
+        if (_hasBuiltVisual &&
+            !forceGeometryRebuild &&
+            _builtStatus == currentStatus &&
+            _builtIsRemovable == currentRemovable)
+        {
+            return;
+        }
+
+        if (_hasBuiltVisual &&
+            _builtStatus == currentStatus &&
+            _builtIsRemovable == currentRemovable)
+        {
+            return;
+        }
+
+        _hasBuiltVisual = true;
+        _builtStatus = currentStatus;
+        _builtIsRemovable = currentRemovable;
+
+        _row.Children.Clear();
 
         // 1. Cloud (+ inner symbol if any)
         var cloudHost = new Grid { Width = 23, Height = 18 };
@@ -158,8 +191,6 @@ public sealed class SyncStatusIcon : Grid
             sdHost.Children.Add(CreateShadowedPath(SdCardSvg, PureWhiteBrush, 1.55, fill: CloudFillShadowBrush));
             _row.Children.Add(sdHost);
         }
-
-        ToolTipService.SetToolTip(this, !string.IsNullOrWhiteSpace(CustomTooltip) ? CustomTooltip : tooltip);
     }
 
     private static (string? InnerSvg, Brush InnerBrush, Brush CloudBrush, bool ShowSd, string Tooltip) ResolveVisualSpec(

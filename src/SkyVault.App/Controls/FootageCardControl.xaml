@@ -30,8 +30,10 @@
                               HorizontalAlignment="Center"
                               VerticalAlignment="Center" />
 
-                <Image Height="136"
+                <Image x:Name="ThumbnailImage"
+                       Height="136"
                        Source="{x:Bind Item.EffectiveThumbnailPath, Mode=OneWay, Converter={StaticResource PathToImage}}"
+                       ImageFailed="OnThumbnailImageFailed"
                        Stretch="UniformToFill"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center" />
